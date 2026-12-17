@@ -158,21 +158,23 @@ pub(crate) fn validate_one(
         };
     }
 
-    // compile every expression (surfaces parse errors)
-    if let Err(e) = engine.compile() {
+    // compile every expression (surfaces parse errors), collecting every error
+    // with its step id instead of stopping at the first one
+    for (step_id, message) in engine.compile_all() {
         errors.push(ValidationError {
-            step_id: None,
-            message: e.to_string(),
+            step_id: Some(step_id),
+            message,
         });
-    } else {
-        // a field outside the declared input schema is a typo that would
-        // quietly never match at run time
-        for (step_id, path) in ordo_core::rule::undeclared_fields(&engine) {
-            errors.push(ValidationError {
-                step_id: Some(step_id),
-                message: format!("`{path}` is not in the input schema"),
-            });
-        }
+    }
+
+    // a field outside the declared input schema is a typo that would
+    // quietly never match at run time (compiled steps only — a step whose
+    // expression failed to parse was already reported above)
+    for (step_id, path) in ordo_core::rule::undeclared_fields(&engine) {
+        errors.push(ValidationError {
+            step_id: Some(step_id),
+            message: format!("`{path}` is not in the input schema"),
+        });
     }
 
     // graph validation (missing/dangling steps, sub-rule cycles)

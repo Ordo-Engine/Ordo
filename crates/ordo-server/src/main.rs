@@ -1504,6 +1504,7 @@ async fn build_readiness_payload(state: &AppState) -> (axum::http::StatusCode, s
                 "nats_configured": state.config.nats_enabled(),
                 "watch_rules": state.config.watch_rules,
                 "last_reload_timestamp": metrics::LAST_RELOAD_TIMESTAMP.get(),
+                "last_reload_error": metrics::last_reload_error_json(),
             },
             "debug_mode": state.config.debug_enabled()
         }),

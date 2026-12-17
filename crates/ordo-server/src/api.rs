@@ -1688,8 +1688,9 @@ pub async fn admin_reload(State(state): State<AppState>) -> ApiResult<Json<serde
 
     // Full sync: load/update rules from disk AND remove rules deleted from disk.
     let (rules_loaded, rules_removed) = store.sync_from_dir().map_err(|e| {
-        metrics::record_hot_reload("admin_full", false);
-        ApiError::internal(format!("Reload failed: {}", e))
+        let msg = format!("Reload failed: {}", e);
+        metrics::record_hot_reload_failure("admin_full", &msg);
+        ApiError::internal(msg)
     })?;
 
     // Full sync for external data as well.
@@ -1700,6 +1701,7 @@ pub async fn admin_reload(State(state): State<AppState>) -> ApiResult<Json<serde
     // Reload tenant config
     if let Err(e) = state.tenant_manager.reload().await {
         tracing::warn!("Tenant config reload failed during admin reload: {}", e);
+        metrics::record_hot_reload_failure("tenant_config", &e.to_string());
     }
 
     metrics::record_hot_reload("admin_full", true);

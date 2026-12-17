@@ -210,7 +210,7 @@ async fn process_changes(
         if is_tenant_config(&path) {
             if let Err(e) = tenant_manager.reload().await {
                 error!("Failed to reload tenant config from {:?}: {}", path, e);
-                metrics::record_hot_reload("tenant_config", false);
+                metrics::record_hot_reload_failure("tenant_config", &e.to_string());
             } else {
                 metrics::record_hot_reload("tenant_config", true);
             }
@@ -223,7 +223,7 @@ async fn process_changes(
                 Ok(()) => metrics::record_hot_reload("rule", true),
                 Err(e) => {
                     error!("Failed to reload rule from {:?}: {}", path, e);
-                    metrics::record_hot_reload("rule", false);
+                    metrics::record_hot_reload_failure("rule", &e.to_string());
                 }
             }
         } else {
@@ -232,7 +232,7 @@ async fn process_changes(
                 Ok(()) => metrics::record_hot_reload("rule_delete", true),
                 Err(e) => {
                     error!("Failed to remove rule for deleted file {:?}: {}", path, e);
-                    metrics::record_hot_reload("rule_delete", false);
+                    metrics::record_hot_reload_failure("rule_delete", &e.to_string());
                 }
             }
         }
@@ -262,12 +262,16 @@ async fn poll_fallback(
                 let mut store_guard = store.write().await;
                 match store_guard.load_from_dir() {
                     Ok(count) => debug!("Poll reload: {} rules loaded", count),
-                    Err(e) => error!("Poll reload failed: {}", e),
+                    Err(e) => {
+                        error!("Poll reload failed: {}", e);
+                        metrics::record_hot_reload_failure("poll", &e.to_string());
+                    }
                 }
                 drop(store_guard);
 
                 if let Err(e) = tenant_manager.reload().await {
                     error!("Poll tenant reload failed: {}", e);
+                    metrics::record_hot_reload_failure("tenant_config", &e.to_string());
                 }
             }
         }

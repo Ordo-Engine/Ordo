@@ -6,7 +6,7 @@
 
 use lazy_static::lazy_static;
 use ordo_core::prelude::MetricSink;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use prometheus::{
     register_counter_vec, register_gauge, register_gauge_vec, register_histogram_vec,
     register_int_gauge, Counter, CounterVec, Encoder, Gauge, GaugeVec, HistogramVec, IntGauge,
@@ -185,6 +185,15 @@ lazy_static! {
         "ordo_last_reload_timestamp_seconds",
         "Unix timestamp of the last successful hot reload"
     ).unwrap();
+
+    /// Timestamp of the most recent failed reload or rule load (epoch seconds)
+    pub static ref LAST_RELOAD_ERROR_TIMESTAMP: Gauge = register_gauge!(
+        "ordo_last_reload_error_timestamp_seconds",
+        "Unix timestamp of the most recent failed hot reload or rule load"
+    ).unwrap();
+
+    /// Most recent reload / rule load failure: (kind, message, epoch seconds)
+    static ref LAST_RELOAD_ERROR: Mutex<Option<(String, String, u64)>> = Mutex::new(None);
 
     // ==================== Batch Execution Metrics ====================
 
@@ -438,6 +447,32 @@ pub fn record_hot_reload(kind: &str, success: bool) {
                 .unwrap_or_default()
                 .as_secs_f64(),
         );
+        *LAST_RELOAD_ERROR.lock() = None;
+    }
+}
+
+/// Record a failed hot reload / rule load: counts the failure and remembers
+/// the message for the readiness probe (`last_reload_error`).
+pub fn record_hot_reload_failure(kind: &str, message: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    *LAST_RELOAD_ERROR.lock() = Some((kind.to_string(), message.to_string(), now));
+    LAST_RELOAD_ERROR_TIMESTAMP.set(now as f64);
+    record_hot_reload(kind, false);
+}
+
+/// The most recent reload failure as JSON (`{kind, message, timestamp_seconds}`),
+/// or `null` when no failure is pending.
+pub fn last_reload_error_json() -> serde_json::Value {
+    match LAST_RELOAD_ERROR.lock().clone() {
+        Some((kind, message, timestamp_seconds)) => serde_json::json!({
+            "kind": kind,
+            "message": message,
+            "timestamp_seconds": timestamp_seconds,
+        }),
+        None => serde_json::Value::Null,
     }
 }
 
@@ -668,6 +703,18 @@ pub fn create_prometheus_sink() -> Arc<PrometheusMetricSink> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_last_reload_error_is_reported_and_cleared_by_success() {
+        record_hot_reload_failure("rule", "bad ruleset file");
+        let v = last_reload_error_json();
+        assert_eq!(v["kind"], "rule");
+        assert_eq!(v["message"], "bad ruleset file");
+        assert!(v["timestamp_seconds"].as_u64().unwrap() > 0);
+
+        record_hot_reload("rule", true);
+        assert_eq!(last_reload_error_json(), serde_json::Value::Null);
+    }
 
     #[test]
     fn test_metrics_init() {

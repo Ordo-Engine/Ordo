@@ -173,6 +173,14 @@ pub(crate) fn validate_one(
                 message: format!("`{path}` is not in the input schema"),
             });
         }
+        // a `$name` nothing assigns is almost always a typo: it does not error
+        // at run time, it quietly reads as missing
+        for (step_id, var) in ordo_core::rule::undefined_variables(&engine) {
+            errors.push(ValidationError {
+                step_id: Some(step_id),
+                message: format!("`{var}` is not defined by any step"),
+            });
+        }
     }
 
     // graph validation (missing/dangling steps, sub-rule cycles)

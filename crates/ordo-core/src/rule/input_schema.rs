@@ -16,6 +16,7 @@ use crate::context::Value;
 use crate::error::{OrdoError, Result};
 use crate::expr::Expr;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// Declared type of an input field
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -301,6 +302,181 @@ fn expr_fields(expr: &Expr, paths: &mut Vec<String>) {
     }
 }
 
+/// Variables referenced as `$name` that nothing in the ruleset ever assigns,
+/// as `(step id, "$name")` pairs (steps of an inline sub-rule graph report
+/// `<graph>/<step>`).
+///
+/// Conservative: a name counts as defined when any step assigns it — through
+/// `set_variable`, a decision-table output column, a `call_rule_set` /
+/// `external_call` result variable, or a sub-rule output mapping — or when
+/// the input schema declares a field of that name. `$data` (the host-provided
+/// external data object) is never reported. An unassigned `$name` does not
+/// error at run time: it quietly reads as missing, so a typo silently changes
+/// the result.
+pub fn undefined_variables(ruleset: &RuleSet) -> Vec<(String, String)> {
+    let mut defined: HashSet<String> = HashSet::new();
+    let mut steps: Vec<(String, &Step)> = Vec::new();
+
+    let mut ids: Vec<&String> = ruleset.steps.keys().collect();
+    ids.sort();
+    for id in ids {
+        let step = &ruleset.steps[id];
+        assigned_variables(step, &mut defined);
+        steps.push((id.clone(), step));
+    }
+    let mut graph_names: Vec<&String> = ruleset.sub_rules.keys().collect();
+    graph_names.sort();
+    for graph_name in graph_names {
+        let graph = &ruleset.sub_rules[graph_name];
+        let mut ids: Vec<&String> = graph.steps.keys().collect();
+        ids.sort();
+        for id in ids {
+            let step = &graph.steps[id];
+            assigned_variables(step, &mut defined);
+            steps.push((format!("{graph_name}/{id}"), step));
+        }
+    }
+
+    let schema = &ruleset.config.input_schema;
+    let mut found: Vec<(String, String)> = Vec::new();
+    for (step_id, step) in &steps {
+        let mut paths = Vec::new();
+        step_variable_paths(step, &mut paths);
+        for path in paths {
+            let Some(rest) = path.strip_prefix('$') else {
+                continue;
+            };
+            let name = rest.split('.').next().unwrap_or(rest);
+            if name.is_empty() || name == "data" || defined.contains(name) {
+                continue;
+            }
+            // an input field may legitimately be declared with a `$` prefix
+            if declares(schema, &path) {
+                continue;
+            }
+            let entry = (step_id.clone(), format!("${name}"));
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
+/// Record every variable name the step can assign in the current context.
+fn assigned_variables(step: &Step, defined: &mut HashSet<String>) {
+    fn from_actions(actions: &[Action], defined: &mut HashSet<String>) {
+        for action in actions {
+            match &action.kind {
+                ActionKind::SetVariable { name, .. } => {
+                    defined.insert(name.clone());
+                }
+                ActionKind::CallRuleSet {
+                    result_variable, ..
+                } => {
+                    defined.insert(result_variable.clone());
+                }
+                ActionKind::ExternalCall {
+                    result_variable: Some(name),
+                    ..
+                } => {
+                    defined.insert(name.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    match &step.kind {
+        StepKind::Decision { branches, .. } => {
+            for branch in branches {
+                from_actions(&branch.actions, defined);
+            }
+        }
+        StepKind::Action { actions, .. } => from_actions(actions, defined),
+        StepKind::Terminal { .. } => {}
+        StepKind::SubRule { outputs, .. } => {
+            for (parent_var, _) in outputs {
+                defined.insert(parent_var.clone());
+            }
+        }
+        StepKind::DecisionTable(table) => {
+            for name in &table.outputs {
+                defined.insert(name.clone());
+            }
+        }
+    }
+}
+
+fn step_variable_paths(step: &Step, paths: &mut Vec<String>) {
+    let mut expr = |e: &Expr| expr_variable_paths(e, paths);
+    match &step.kind {
+        StepKind::Decision { branches, .. } => {
+            for branch in branches {
+                if let Condition::Expression(e) = &branch.condition {
+                    expr(e);
+                }
+                for action in &branch.actions {
+                    action_variable_exprs(action, &mut expr);
+                }
+            }
+        }
+        StepKind::Action { actions, .. } => {
+            for action in actions {
+                action_variable_exprs(action, &mut expr);
+            }
+        }
+        StepKind::Terminal { result } => result.output.iter().for_each(|(_, e)| expr(e)),
+        StepKind::SubRule { bindings, .. } => bindings.iter().for_each(|(_, e)| expr(e)),
+        StepKind::DecisionTable(table) => {
+            for row in &table.compiled_rules {
+                row.condition.iter().for_each(&mut expr);
+                row.outputs.iter().for_each(&mut expr);
+            }
+            table.compiled_default.iter().flatten().for_each(&mut expr);
+        }
+    }
+}
+
+fn action_variable_exprs(action: &Action, f: &mut impl FnMut(&Expr)) {
+    match &action.kind {
+        ActionKind::SetVariable { value, .. } | ActionKind::Metric { value, .. } => f(value),
+        ActionKind::CallRuleSet { input_mapping, .. } => input_mapping.iter().for_each(f),
+        ActionKind::ExternalCall { params, .. } => params.iter().for_each(|(_, e)| f(e)),
+        ActionKind::Log { .. } => {}
+    }
+}
+
+fn expr_variable_paths(expr: &Expr, paths: &mut Vec<String>) {
+    match expr {
+        Expr::Field(path) | Expr::Exists(path) => {
+            if path.starts_with('$') {
+                paths.push(path.clone());
+            }
+        }
+        Expr::Literal(_) => {}
+        Expr::Binary { left, right, .. } => {
+            expr_variable_paths(left, paths);
+            expr_variable_paths(right, paths);
+        }
+        Expr::Unary { operand, .. } => expr_variable_paths(operand, paths),
+        Expr::Call { args, .. } | Expr::Array(args) | Expr::Coalesce(args) => {
+            args.iter().for_each(|e| expr_variable_paths(e, paths))
+        }
+        Expr::Conditional {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            expr_variable_paths(condition, paths);
+            expr_variable_paths(then_branch, paths);
+            expr_variable_paths(else_branch, paths);
+        }
+        Expr::Object(pairs) => pairs
+            .iter()
+            .for_each(|(_, e)| expr_variable_paths(e, paths)),
+    }
+}
+
 /// Whether `path` is declared. Past an object without listed fields, or any
 /// non-object type, the rest of the path is not checked.
 fn declares(fields: &[InputField], path: &str) -> bool {
@@ -472,5 +648,32 @@ mod tests {
 
         ruleset.config.input_schema.clear();
         assert!(undeclared_fields(&ruleset).is_empty());
+    }
+    #[test]
+    fn undefined_variables_reports_only_names_no_step_assigns() {
+        let mut ruleset = RuleSet::from_json(
+            r#"{
+              "config": {"name": "t", "version": "1", "entry_step": "d"},
+              "steps": {
+                "d": {"id": "d", "name": "d", "type": "decision", "branches": [
+                  {"condition": "$known > 0 && $unknown_typo > 0 && $data.limits.max > 0", "next_step": "a"},
+                  {"condition": "$table_out > 1", "next_step": "t"}
+                ], "default_next": "t"},
+                "a": {"id": "a", "name": "a", "type": "action",
+                  "actions": [{"action": "set_variable", "name": "known", "value": "1"}],
+                  "next_step": "tbl"},
+                "tbl": {"id": "tbl", "name": "tbl", "type": "decision_table",
+                  "inputs": ["x"], "outputs": ["table_out"],
+                  "rules": [{"when": ["*"], "then": [1]}], "default": [0], "next_step": "t"},
+                "t": {"id": "t", "name": "t", "type": "terminal", "result": {"code": "OK"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        ruleset.compile().unwrap();
+        assert_eq!(
+            undefined_variables(&ruleset),
+            vec![("d".to_string(), "$unknown_typo".to_string())]
+        );
     }
 }

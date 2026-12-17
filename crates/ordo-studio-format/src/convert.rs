@@ -62,6 +62,7 @@ impl TryFrom<StudioRuleSet> for RuleSet {
                     .map_err(|e| ConvertError::InvalidInputSchema(e.to_string()))?,
                 _ => Vec::new(),
             },
+            require_default: s.config.require_default.unwrap_or(false),
         };
 
         let mut steps: FastMap<String, Step> = FastMap::new();
@@ -447,6 +448,7 @@ mod tests {
             input_schema: None,
             output_schema: None,
             metadata: Default::default(),
+            require_default: None,
         }
     }
 

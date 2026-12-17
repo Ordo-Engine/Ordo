@@ -45,6 +45,9 @@ pub struct StudioConfig {
     pub output_schema: Option<serde_json::Value>,
     #[serde(default)]
     pub metadata: HashMap<String, String>,
+    /// Treat a first-hit decision table without a default row as an error
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_default: Option<bool>,
 }
 
 /// An inline sub-rule graph embedded in a ruleset.

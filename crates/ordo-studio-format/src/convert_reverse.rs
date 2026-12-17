@@ -55,6 +55,7 @@ pub fn engine_to_studio(rs: &RuleSet) -> StudioRuleSet {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
+        require_default: rs.config.require_default.then_some(true),
     };
 
     StudioRuleSet {

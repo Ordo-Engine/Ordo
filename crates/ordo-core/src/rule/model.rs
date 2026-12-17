@@ -54,6 +54,11 @@ pub struct RuleSetConfig {
     /// Declared input fields, checked before execution (empty = no check)
     #[serde(default, alias = "inputSchema", skip_serializing_if = "Vec::is_empty")]
     pub input_schema: Vec<InputField>,
+
+    /// Treat a `first`-hit decision table without a `default` row as an error
+    /// (default: false — `ordo validate` reports it as a warning)
+    #[serde(default, alias = "requireDefault", skip_serializing_if = "is_false")]
+    pub require_default: bool,
 }
 
 fn default_version() -> String {
@@ -70,6 +75,10 @@ fn default_max_depth() -> usize {
 
 fn default_timeout_ms() -> u64 {
     5000
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// Field missing behavior
@@ -115,6 +124,7 @@ impl RuleSet {
                 enable_trace: false,
                 metadata: HashMap::new(),
                 input_schema: Vec::new(),
+                require_default: false,
             },
             steps: FastMap::new(),
             sub_rules: FastMap::new(),

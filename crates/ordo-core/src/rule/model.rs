@@ -348,6 +348,43 @@ impl RuleSet {
         Ok(())
     }
 
+    /// Compile every expression string, collecting all errors instead of
+    /// stopping at the first one.
+    ///
+    /// Same work as [`RuleSet::compile`], but returns `(step_id, message)`
+    /// diagnostics for tooling (`ordo validate`): a step whose expression fails
+    /// to parse is reported at its own id, and the remaining steps are still
+    /// compiled. Steps inside an inline sub-rule graph report `<graph>/<step>`.
+    pub fn compile_all(&mut self) -> Vec<(String, String)> {
+        let mut errors = Vec::new();
+        let mut step_ids: Vec<String> = self.steps.keys().cloned().collect();
+        step_ids.sort();
+        for id in step_ids {
+            if let Some(step) = self.steps.get_mut(&id) {
+                if let Err(e) = step.compile() {
+                    errors.push((id, e.to_string()));
+                }
+            }
+        }
+        let mut graph_names: Vec<String> = self.sub_rules.keys().cloned().collect();
+        graph_names.sort();
+        for graph_name in graph_names {
+            let Some(graph) = self.sub_rules.get_mut(&graph_name) else {
+                continue;
+            };
+            let mut ids: Vec<String> = graph.steps.keys().cloned().collect();
+            ids.sort();
+            for id in ids {
+                if let Some(step) = graph.steps.get_mut(&id) {
+                    if let Err(e) = step.compile() {
+                        errors.push((format!("{graph_name}/{id}"), e.to_string()));
+                    }
+                }
+            }
+        }
+        errors
+    }
+
     /// Load from JSON string and compile expressions.
     ///
     /// **Recommended** for production use. This method automatically pre-compiles

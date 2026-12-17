@@ -420,3 +420,23 @@ async fn test_admin_reload_with_persistence() {
     assert_eq!(body["status"], "reloaded");
     assert_eq!(body["rules_loaded"], 1);
 }
+
+#[test]
+fn operator_from_headers_reads_x_operator_and_forwarded_user() {
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("x-operator", "alice".parse().unwrap());
+    assert_eq!(
+        api::operator_from_headers(&headers),
+        Some("alice".to_string())
+    );
+
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("x-forwarded-user", "bob".parse().unwrap());
+    assert_eq!(
+        api::operator_from_headers(&headers),
+        Some("bob".to_string())
+    );
+
+    let headers = axum::http::HeaderMap::new();
+    assert_eq!(api::operator_from_headers(&headers), None);
+}

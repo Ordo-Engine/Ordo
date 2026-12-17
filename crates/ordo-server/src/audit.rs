@@ -74,6 +74,9 @@ struct AuditLogEntry {
     level: &'static str,
     #[serde(flatten)]
     event: AuditEvent,
+    /// Who triggered the change (e.g. the `X-Operator` request header)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operator: Option<String>,
 }
 
 /// File writer state for daily rotation
@@ -128,10 +131,16 @@ impl AuditLogger {
 
     /// Log an audit event
     pub fn log(&self, event: AuditEvent) {
+        self.log_with_operator(event, None);
+    }
+
+    /// Log an audit event attributed to an operator.
+    pub fn log_with_operator(&self, event: AuditEvent, operator: Option<String>) {
         let entry = AuditLogEntry {
             timestamp: Utc::now(),
             level: "INFO",
             event,
+            operator,
         };
 
         // Serialize to JSON
@@ -214,12 +223,21 @@ impl AuditLogger {
     }
 
     /// Log a rule created event
-    pub fn log_rule_created(&self, rule_name: &str, version: &str, source_ip: Option<String>) {
-        self.log(AuditEvent::RuleCreated {
-            rule_name: rule_name.to_string(),
-            version: version.to_string(),
-            source_ip,
-        });
+    pub fn log_rule_created(
+        &self,
+        rule_name: &str,
+        version: &str,
+        source_ip: Option<String>,
+        operator: Option<String>,
+    ) {
+        self.log_with_operator(
+            AuditEvent::RuleCreated {
+                rule_name: rule_name.to_string(),
+                version: version.to_string(),
+                source_ip,
+            },
+            operator,
+        );
     }
 
     /// Log a rule updated event
@@ -229,21 +247,33 @@ impl AuditLogger {
         from_version: &str,
         to_version: &str,
         source_ip: Option<String>,
+        operator: Option<String>,
     ) {
-        self.log(AuditEvent::RuleUpdated {
-            rule_name: rule_name.to_string(),
-            from_version: from_version.to_string(),
-            to_version: to_version.to_string(),
-            source_ip,
-        });
+        self.log_with_operator(
+            AuditEvent::RuleUpdated {
+                rule_name: rule_name.to_string(),
+                from_version: from_version.to_string(),
+                to_version: to_version.to_string(),
+                source_ip,
+            },
+            operator,
+        );
     }
 
     /// Log a rule deleted event
-    pub fn log_rule_deleted(&self, rule_name: &str, source_ip: Option<String>) {
-        self.log(AuditEvent::RuleDeleted {
-            rule_name: rule_name.to_string(),
-            source_ip,
-        });
+    pub fn log_rule_deleted(
+        &self,
+        rule_name: &str,
+        source_ip: Option<String>,
+        operator: Option<String>,
+    ) {
+        self.log_with_operator(
+            AuditEvent::RuleDeleted {
+                rule_name: rule_name.to_string(),
+                source_ip,
+            },
+            operator,
+        );
     }
 
     /// Log a rule rollback event
@@ -254,14 +284,18 @@ impl AuditLogger {
         to_version: &str,
         seq: u32,
         source_ip: Option<String>,
+        operator: Option<String>,
     ) {
-        self.log(AuditEvent::RuleRollback {
-            rule_name: rule_name.to_string(),
-            from_version: from_version.to_string(),
-            to_version: to_version.to_string(),
-            seq,
-            source_ip,
-        });
+        self.log_with_operator(
+            AuditEvent::RuleRollback {
+                rule_name: rule_name.to_string(),
+                from_version: from_version.to_string(),
+                to_version: to_version.to_string(),
+                seq,
+                source_ip,
+            },
+            operator,
+        );
     }
 
     /// Log server started event
@@ -278,12 +312,21 @@ impl AuditLogger {
     }
 
     /// Log sample rate changed event
-    pub fn log_sample_rate_changed(&self, from_rate: u8, to_rate: u8, source_ip: Option<String>) {
-        self.log(AuditEvent::SampleRateChanged {
-            from_rate,
-            to_rate,
-            source_ip,
-        });
+    pub fn log_sample_rate_changed(
+        &self,
+        from_rate: u8,
+        to_rate: u8,
+        source_ip: Option<String>,
+        operator: Option<String>,
+    ) {
+        self.log_with_operator(
+            AuditEvent::SampleRateChanged {
+                from_rate,
+                to_rate,
+                source_ip,
+            },
+            operator,
+        );
     }
 }
 
@@ -336,11 +379,24 @@ mod tests {
     }
 
     #[test]
+    fn test_operator_is_recorded_on_management_events() {
+        let temp_dir = TempDir::new().unwrap();
+        let logger = AuditLogger::new(Some(temp_dir.path().to_path_buf()), 100);
+
+        logger.log_rule_created("op-rule", "1.0.0", None, Some("alice".to_string()));
+
+        let today = Utc::now().format("%Y-%m-%d").to_string();
+        let contents =
+            fs::read_to_string(temp_dir.path().join(format!("audit-{}.jsonl", today))).unwrap();
+        assert!(contents.contains("\"operator\":\"alice\""), "{contents}");
+    }
+
+    #[test]
     fn test_file_logging() {
         let temp_dir = TempDir::new().unwrap();
         let logger = AuditLogger::new(Some(temp_dir.path().to_path_buf()), 100);
 
-        logger.log_rule_created("test-rule", "1.0.0", None);
+        logger.log_rule_created("test-rule", "1.0.0", None, None);
 
         // Check that file was created
         let today = Utc::now().format("%Y-%m-%d").to_string();

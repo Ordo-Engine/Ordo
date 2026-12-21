@@ -93,6 +93,9 @@ export function initAnalytics(): void {
       capture_pageview: true,
       capture_pageleave: true,
     });
+    // So the website, docs and playground can be told apart inside the one
+    // PostHog project they share.
+    window.posthog.register({ site: 'playground' });
 
     initialized = true;
     console.log('[Analytics] PostHog initialized');

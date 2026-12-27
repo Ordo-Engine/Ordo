@@ -71,3 +71,11 @@ impl TryFrom<&str> for RuleSigner {
         Self::from_private_key_base64(encoded)
     }
 }
+
+impl std::str::FromStr for RuleSigner {
+    type Err = OrdoError;
+
+    fn from_str(encoded: &str) -> Result<Self> {
+        Self::try_from(encoded)
+    }
+}

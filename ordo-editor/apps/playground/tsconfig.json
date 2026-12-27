@@ -2,9 +2,10 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "jsx": "preserve",
-    "jsxImportSource": "vue"
+    "jsxImportSource": "vue",
+    "declaration": false,
+    "declarationMap": false
   },
   "include": ["src/**/*", "src/**/*.vue"],
-  "exclude": ["node_modules", "dist"],
-  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/vue" }]
+  "exclude": ["node_modules", "dist", "**/*.test.ts"]
 }

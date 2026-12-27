@@ -5,3 +5,5 @@ declare module '*.vue' {
   const component: DefineComponent<object, object, unknown>;
   export default component;
 }
+
+declare const __WASM_VERSION__: string;

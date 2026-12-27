@@ -30,7 +30,7 @@ export interface Props {
   /** Trace info for this node */
   trace: StepTraceInfo;
   /** Position offset from node */
-  position?: 'top' | 'right' | 'bottom';
+  position?: 'top' | 'right' | 'bottom' | 'inline';
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -56,7 +56,13 @@ const statusIcon = computed(() => {
 </script>
 
 <template>
-  <div class="execution-annotation" :class="positionClass">
+  <span
+    v-if="position === 'inline'"
+    class="order-badge inline-order"
+    :title="[trace.stepName, formattedDuration, trace.resultCode].filter(Boolean).join(' · ')"
+    >{{ trace.order }}</span
+  >
+  <div v-else class="execution-annotation" :class="positionClass">
     <div class="annotation-bubble">
       <!-- Order badge -->
       <span class="order-badge">{{ trace.order }}</span>
@@ -254,5 +260,19 @@ const statusIcon = computed(() => {
   top: -8px;
   left: 50%;
   transform: translateX(-50%);
+}
+.order-badge.inline-order {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  width: auto;
+  height: 20px;
+  flex: none;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--ordo-primary-600, #234fdf);
+  color: white;
+  font-size: 11px;
 }
 </style>

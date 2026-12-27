@@ -3,7 +3,18 @@
  * OrdoFlowEditor - Flow-based ruleset editor
  * 流程图模式规则集编辑器
  */
-import { ref, computed, inject, watch, onMounted, markRaw, provide, nextTick } from 'vue';
+import {
+  ref,
+  computed,
+  inject,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  markRaw,
+  provide,
+  nextTick,
+} from 'vue';
+import { geometryKey, bypassTracks, type Box } from './utils/direction';
 import { VueFlow, useVueFlow } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import { Controls } from '@vue-flow/controls';
@@ -37,6 +48,7 @@ import {
   applyDagreLayout,
   applyGroupBasedLayout,
   needsAutoLayout,
+  getNodeDimensions,
   getSuggestedPosition,
   type LayoutDirection,
 } from './utils/layout';
@@ -130,6 +142,7 @@ const emit = defineEmits<{
   'open-sub-rule': [name: string];
   'extract-sub-rule': [payload: ExtractSubRulePayload];
   'extract-sub-rule-invalid': [reason: string];
+  'layout-change': [preferences: { direction: LayoutDirection; style: EdgeRenderStyle }];
 }>();
 
 const FLOW_EDGE_STYLE_KEY = '_flowEdgeStyle';
@@ -168,6 +181,9 @@ const {
   onEdgeUpdateStart,
   onEdgeUpdateEnd,
   fitView,
+  findNode,
+  updateNodeInternals,
+  dimensions,
   getIntersectingNodes,
   updateEdge,
   removeEdges,
@@ -209,6 +225,57 @@ const selectedEdgeId = ref<string | null>(null); // For edge context menu
 const edgeStyle = ref<EdgeRenderStyle>(getStoredEdgeStyle(props.modelValue));
 const layoutDirection = ref<LayoutDirection>(getStoredLayoutDirection(props.modelValue));
 
+const boxes = computed(() => {
+  const map = new Map<string, Box>();
+  for (const node of nodes.value) {
+    if (node.type === 'group') continue;
+    const size = getNodeDimensions(findNode(node.id) ?? node);
+    map.set(node.id, { ...node.position, ...size });
+  }
+  return map;
+});
+const targets = computed(() => {
+  const map = new Map<string, Map<string, string>>();
+  for (const edge of edges.value) {
+    if (edge.data?.edgeType === 'data') continue;
+    if (!map.has(edge.source)) map.set(edge.source, new Map());
+    map.get(edge.source)!.set(edge.sourceHandle ?? 'output', edge.target);
+  }
+  return map;
+});
+const incoming = computed(() => {
+  const map = new Map<string, string[]>();
+  for (const edge of edges.value) {
+    if (edge.data?.edgeType === 'data') continue;
+    const sources = map.get(edge.target) ?? [];
+    sources.push(edge.source);
+    map.set(edge.target, sources);
+  }
+  return map;
+});
+const bypass = computed(() => bypassTracks(boxes.value, targets.value, layoutDirection.value));
+provide(geometryKey, { direction: layoutDirection, boxes, targets, incoming, bypass });
+
+// Wait for the rendered handles, not a fixed timeout. A late fit from the
+// previous view must not undo a new direction, pan, or file selection.
+let fitFrame = 0;
+let layoutFrame = 0;
+let disposed = false;
+function fitCanvas() {
+  cancelAnimationFrame(fitFrame);
+  fitFrame = requestAnimationFrame(() => {
+    if (disposed) return;
+    updateNodeInternals();
+    void fitView({ padding: 0.12, maxZoom: 1.15 });
+  });
+}
+watch(() => [dimensions.value.width, dimensions.value.height], fitCanvas);
+onBeforeUnmount(() => {
+  disposed = true;
+  pendingTraceApplyToken++;
+  cancelAnimationFrame(layoutFrame);
+  cancelAnimationFrame(fitFrame);
+});
 // Context menu state
 const showContextMenu = ref(false);
 const contextMenuPosition = ref({ x: 0, y: 0 });
@@ -320,14 +387,16 @@ function initFromRuleset(forceLayout = false) {
   nodes.value = [...groupsWithZIndex, ...flowData.nodes];
   edges.value = flowData.edges;
 
-  // Auto layout if needed or forced
-  // Always layout if nodes have no positions or are overlapping
+  cancelAnimationFrame(layoutFrame);
   if (forceLayout || needsAutoLayout(flowData.nodes)) {
-    // Use setTimeout to ensure Vue has rendered the nodes first
-    setTimeout(() => {
-      autoLayout();
-    }, 10);
-  }
+    // Use the node sizes reported after the initial render. Do not create
+    // a new draft or undo entry just because someone opened a diagram.
+    layoutFrame = requestAnimationFrame(() => {
+      layoutFrame = requestAnimationFrame(() => {
+        if (!disposed) autoLayout(false);
+      });
+    });
+  } else fitCanvas();
 
   if (props.executionTrace) {
     void scheduleTraceApply(props.executionTrace);
@@ -365,7 +434,7 @@ function syncToRuleset() {
     stepNodes,
     persistedEdges,
     buildFlowConfig(),
-    props.modelValue.startStepId,
+    stepNodes.find((n) => n.data?.isStart)?.id ?? props.modelValue.startStepId,
     currentGroupNodes,
     props.modelValue.subRules
   );
@@ -413,10 +482,7 @@ watch(
 async function scheduleTraceApply(trace: ExecutionTraceData) {
   const token = ++pendingTraceApplyToken;
   await nextTick();
-  setTimeout(() => {
-    if (token !== pendingTraceApplyToken) return;
-    applyExecutionTrace(trace);
-  }, 120);
+  if (!disposed && token === pendingTraceApplyToken) applyExecutionTrace(trace);
 }
 
 // ============================================
@@ -700,10 +766,7 @@ function applyExecutionTrace(trace: ExecutionTraceData) {
   highlightedEdgeIds.value = edgeIds;
   applyExecutionHighlightStyles();
 
-  // Fit view to show the execution path
-  setTimeout(() => {
-    fitView({ padding: 0.2 });
-  }, 100);
+  fitCanvas();
 }
 
 /**
@@ -1014,16 +1077,19 @@ function onSelectionChange(params: any) {
 
 // Handle node changes (position, etc.)
 onNodesChange((changes) => {
-  // Update positions
+  let didEdit = false;
   for (const change of changes) {
     if (change.type === 'position' && change.position) {
       const node = nodes.value.find((n) => n.id === change.id);
       if (node) {
         node.position = change.position;
+        didEdit = true;
       }
     }
+    if (change.type === 'remove' || (change.type === 'dimensions' && change.resizing))
+      didEdit = true;
   }
-  syncToRuleset();
+  if (didEdit) syncToRuleset();
 });
 
 // Handle edge changes
@@ -1033,7 +1099,7 @@ onEdgesChange((changes) => {
       edges.value = edges.value.filter((e) => e.id !== change.id);
     }
   }
-  syncToRuleset();
+  if (changes.some((c) => c.type === 'remove')) syncToRuleset();
 });
 
 // Handle new connections
@@ -2021,77 +2087,82 @@ function setAsStart(nodeId: string) {
     },
   }));
 
-  const newRuleset = flowToRuleset(
-    nodes.value,
-    edges.value,
-    buildFlowConfig(),
-    nodeId,
-    undefined,
-    props.modelValue.subRules
-  );
+  const newRuleset = { ...props.modelValue, startStepId: nodeId };
   emit('update:modelValue', newRuleset);
   emit('change', newRuleset);
 }
 
-// Auto layout
-function autoLayout() {
-  const groups = props.modelValue.groups || [];
+// Layout changes are presentation-only. Keep authored order, targets, and
+// sub-rule return policies intact, including steps not expanded in this view.
+function persistLayout() {
+  emit('layout-change', { direction: layoutDirection.value, style: edgeStyle.value });
+  if (isCanvasReadOnly.value) return;
+  const byId = new Map(nodes.value.filter((n) => !isTraceOnlyElement(n)).map((n) => [n.id, n]));
+  const next: RuleSet = {
+    ...props.modelValue,
+    config: buildFlowConfig(),
+    steps: props.modelValue.steps.map((step) => {
+      const node = byId.get(step.id);
+      return node ? { ...step, position: { ...node.position } } : step;
+    }),
+    groups: props.modelValue.groups?.map((group) => {
+      const node = byId.get('group-' + group.id);
+      return node
+        ? {
+            ...group,
+            position: { ...node.position },
+            size: { width: parseFloat(node.style.width), height: parseFloat(node.style.height) },
+          }
+        : group;
+    }),
+  };
+  isInternalUpdate.value = true;
+  emit('update:modelValue', next);
+  emit('change', next);
+  void nextTick(() => {
+    isInternalUpdate.value = false;
+  });
+}
 
-  if (groups.length > 0) {
-    // Use group-based layout when groups are defined
-    const { nodes: layoutedNodes, groupUpdates } = applyGroupBasedLayout(
-      nodes.value,
-      edges.value,
-      groups,
-      { direction: layoutDirection.value }
-    );
-
-    // Update nodes with new positions (applyGroupBasedLayout already handles group nodes)
-    nodes.value = layoutedNodes;
-
-    // Sync group updates to ruleset
-    if (groupUpdates.length > 0) {
-      isInternalUpdate.value = true;
-
-      const updatedGroups = groups.map((g) => {
-        const update = groupUpdates.find((u) => u.id === g.id);
-        if (update) {
-          return {
-            ...g,
-            position: update.position || g.position,
-            size: update.size || g.size,
-          };
-        }
-        return g;
-      });
-
-      const newRuleset = {
-        ...props.modelValue,
-        config: buildFlowConfig(),
-        groups: updatedGroups,
-      };
-      emit('update:modelValue', newRuleset);
-
-      // Reset flag after Vue's next tick
-      setTimeout(() => {
-        isInternalUpdate.value = false;
-      }, 0);
-    }
-  } else {
-    // Use dagre layout when no groups are defined
-    nodes.value = applyDagreLayout(nodes.value, edges.value, {
-      direction: layoutDirection.value,
-    });
-  }
-
-  // Fit view after layout
-  setTimeout(() => {
-    fitView({ padding: 0.2 });
-  }, 50);
+function autoLayout(persist = true) {
+  cancelAnimationFrame(layoutFrame);
+  const groups = props.modelValue.groups ?? [];
+  const measured = nodes.value
+    .filter((n) => !isTraceOnlyElement(n))
+    .map((node) => ({
+      ...node,
+      dimensions: findNode(node.id)?.dimensions ?? node.dimensions,
+    }));
+  const connections = edges.value.filter((edge) => !isTraceOnlyElement(edge));
+  const options = {
+    direction: layoutDirection.value,
+    groupPadding: 46,
+    groupSpacingX: 102,
+    layerSpacingX: 112,
+    nodeSpacingY: 64,
+  };
+  nodes.value = groups.length
+    ? applyGroupBasedLayout(measured, connections, groups, options).nodes
+    : applyDagreLayout(measured, connections, options);
+  if (persist) persistLayout();
+  if (props.executionTrace) void scheduleTraceApply(props.executionTrace);
+  fitCanvas();
 }
 
 // Update node from property panel
 function updateNode(updatedStep: Step) {
+  // The property panel can edit destinations, not just names. Regenerate
+  // outgoing links before syncing so stale canvas edges cannot undo the edit.
+  const { edges: outgoing } = rulesetToFlow(
+    { ...props.modelValue, steps: [updatedStep], groups: [] },
+    edgeStyle.value
+  );
+  edges.value = [
+    ...edges.value.filter(
+      (e) => e.source !== updatedStep.id || e.data?.edgeType === 'data' || isTraceOnlyElement(e)
+    ),
+    ...outgoing,
+  ];
   nodes.value = nodes.value.map((n) => {
     if (n.id === updatedStep.id) {
       return {
@@ -2141,13 +2212,13 @@ function setEdgeStyle(style: EdgeRenderStyle) {
       renderStyle: style,
     },
   }));
-  syncToRuleset();
+  persistLayout();
 }
 
 function setLayoutDirectionAndPersist(direction: LayoutDirection) {
   if (layoutDirection.value === direction) return;
   layoutDirection.value = direction;
-  syncToRuleset();
+  autoLayout();
 }
 
 // Computed edge type for Vue Flow
@@ -2156,14 +2227,9 @@ const defaultEdgeOptions = computed(() => ({
   animated: false,
 }));
 
-// Track if this is first initialization
-const isFirstInit = ref(true);
-
 // Initialize
 onMounted(() => {
-  // Force layout on first initialization
-  initFromRuleset(isFirstInit.value);
-  isFirstInit.value = false;
+  initFromRuleset();
   if (props.extractSubRuleRequest) {
     void applyExtractSubRuleRequest(props.extractSubRuleRequest);
   }
@@ -2173,21 +2239,35 @@ onMounted(() => {
 <template>
   <div class="ordo-flow-editor" :class="{ disabled }">
     <!-- Toolbar -->
-    <OrdoFlowToolbar
-      v-if="!disabled"
+    <slot
+      name="toolbar"
+      :direction="layoutDirection"
       :edge-style="edgeStyle"
-      :layout-direction="layoutDirection"
+      :set-direction="setLayoutDirectionAndPersist"
+      :set-style="setEdgeStyle"
+      :layout="autoLayout"
+      :add="addNode"
+      :group="addGroup"
+      :remove="deleteSelectedNode"
       :has-selection="!!selectedNodeId"
-      @add-node="addNode"
-      @start-node-drag="draggedNodeType = $event"
-      @end-node-drag="endNodeDrag"
-      @add-group="addGroup"
-      @delete-node="deleteSelectedNode"
-      @auto-layout="autoLayout"
-      @set-edge-style="setEdgeStyle"
-      @set-layout-direction="setLayoutDirectionAndPersist"
-    />
-
+      :start-drag="(type: NodeCreationType) => (draggedNodeType = type)"
+      :end-drag="endNodeDrag"
+    >
+      <OrdoFlowToolbar
+        v-if="!disabled"
+        :edge-style="edgeStyle"
+        :layout-direction="layoutDirection"
+        :has-selection="!!selectedNodeId"
+        @add-node="addNode"
+        @start-node-drag="draggedNodeType = $event"
+        @end-node-drag="endNodeDrag"
+        @add-group="addGroup"
+        @delete-node="deleteSelectedNode"
+        @auto-layout="autoLayout()"
+        @set-edge-style="setEdgeStyle"
+        @set-layout-direction="setLayoutDirectionAndPersist"
+      />
+    </slot>
     <!-- Main Canvas -->
     <div
       ref="flowCanvasContainer"
@@ -2206,6 +2286,7 @@ onMounted(() => {
         :snap-to-grid="true"
         :snap-grid="[20, 20]"
         :fit-view-on-init="true"
+        :min-zoom="0.08"
         :nodes-draggable="!isCanvasReadOnly"
         :nodes-connectable="!isCanvasReadOnly"
         :elements-selectable="!isCanvasReadOnly"
@@ -2813,14 +2894,16 @@ onMounted(() => {
 
 :deep(.vue-flow__edgeupdater-source),
 :deep(.vue-flow__edgeupdater-target) {
-  fill: var(--ordo-accent);
-  stroke: var(--ordo-bg-panel);
+  fill: transparent;
+  stroke: transparent;
+}
+:deep(.vue-flow__edge.selected .vue-flow__edgeupdater:hover) {
+  stroke: var(--ordo-accent);
   stroke-width: 2;
-  r: 6; /* Smaller radius for edge updater handles */
 }
 
 /* Node handle (connection point) styles - use custom pin styles */
-:deep(.vue-flow__handle) {
+:deep(.vue-flow__handle:not(.ordo-port)) {
   /* Let the custom pin component handle styling */
   width: auto !important;
   height: auto !important;
@@ -2838,7 +2921,7 @@ onMounted(() => {
 }
 
 /* If using default handles without custom pins */
-:deep(.vue-flow__handle:not(.pin)) {
+:deep(.vue-flow__handle:not(.pin, .ordo-port)) {
   width: 10px !important;
   height: 10px !important;
   background: var(--ordo-accent) !important;
@@ -2846,7 +2929,7 @@ onMounted(() => {
   border-radius: 50% !important;
 }
 
-:deep(.vue-flow__handle:not(.pin):hover) {
+:deep(.vue-flow__handle:not(.pin, .ordo-port):hover) {
   transform: scale(1.15);
 }
 
@@ -2933,7 +3016,7 @@ onMounted(() => {
 
 /* Non-executed nodes - dimmed */
 :deep(.vue-flow__node.execution-dimmed) {
-  opacity: 0.25;
+  opacity: 0.75;
   filter: grayscale(0.7);
   transition:
     opacity 0.3s ease,
@@ -2941,7 +3024,7 @@ onMounted(() => {
 }
 
 /* Executed edges - green and animated with flowing dash */
-:deep(.vue-flow__edge.execution-highlighted path) {
+:deep(.vue-flow__edge.execution-highlighted .edge-path) {
   stroke: var(--ordo-success, #4ec969) !important;
   stroke-width: 3 !important;
   filter: drop-shadow(0 0 6px rgba(78, 201, 105, 0.8));
@@ -2964,19 +3047,19 @@ onMounted(() => {
 }
 
 /* Non-executed edges - dimmed */
-:deep(.vue-flow__edge.execution-dimmed path) {
-  opacity: 0.1;
+:deep(.vue-flow__edge.execution-dimmed .edge-path) {
+  opacity: 0.72;
   transition: opacity 0.3s ease;
 }
 
 :deep(.vue-flow__edge.execution-dimmed polygon) {
-  opacity: 0.1;
+  opacity: 0.72;
   transition: opacity 0.3s ease;
 }
 
 :deep(.vue-flow__edge.execution-dimmed .edge-label-bg),
 :deep(.vue-flow__edge.execution-dimmed .edge-label-text) {
-  opacity: 0.1;
+  opacity: 0.85;
 }
 
 /* Trace-only sub-rule expansion */

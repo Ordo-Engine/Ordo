@@ -5,11 +5,14 @@
   "description": "Ordo Editor Playground and Documentation",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "dev": "node prepare-wasm.mjs && vite",
+    "build": "node prepare-wasm.mjs && vite build",
+    "preview": "vite preview",
+    "test": "node prepare-wasm.mjs && vitest run",
+    "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
+    "@lucide/vue": "1.96.0",
     "@ordo-engine/editor-core": "workspace:*",
     "@ordo-engine/editor-vue": "workspace:*",
     "@ordo-engine/wasm": "workspace:*",
@@ -19,10 +22,10 @@
     "@vue-flow/minimap": "^1.5.4",
     "@vue-flow/node-resizer": "^1.5.0",
     "dagre": "^0.8.5",
-    "driver.js": "^1.3.1",
     "lz-string": "^1.5.0",
     "vue": "^3.3.0",
-    "vue-router": "^4.2.0"
+    "vue-router": "^4.2.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/dagre": "^0.7.53",

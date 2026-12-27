@@ -4,6 +4,8 @@
  * 可视化条件构建器
  */
 import { computed } from 'vue';
+import { useI18n } from '../../locale';
+const { t } = useI18n();
 import type { Condition, SimpleCondition, LogicalCondition } from '@ordo-engine/editor-core';
 import { Condition as ConditionFactory, Expr } from '@ordo-engine/editor-core';
 import OrdoExpressionInput from './OrdoExpressionInput.vue';
@@ -236,7 +238,7 @@ function getExprValue(expr: { type: string; path?: string; value?: unknown }): s
           :disabled="disabled"
           @click="updateConditionType('simple')"
         >
-          Simple
+          {{ t('condition.simple') }}
         </button>
         <button
           v-if="allowNested"
@@ -245,7 +247,7 @@ function getExprValue(expr: { type: string; path?: string; value?: unknown }): s
           :disabled="disabled"
           @click="updateConditionType('logical')"
         >
-          Group
+          {{ t('condition.group') }}
         </button>
         <button
           type="button"
@@ -253,7 +255,7 @@ function getExprValue(expr: { type: string; path?: string; value?: unknown }): s
           :disabled="disabled"
           @click="updateConditionType('expression')"
         >
-          Expr
+          {{ t('condition.expression') }}
         </button>
       </div>
     </div>
@@ -265,7 +267,7 @@ function getExprValue(expr: { type: string; path?: string; value?: unknown }): s
           :model-value="getExprValue(simpleCondition.left)"
           :suggestions="suggestions"
           :disabled="disabled"
-          placeholder="Field (e.g. $.age)"
+          :placeholder="t('condition.selectField') + ' ($.age)'"
           class="ordo-condition-builder__input-left"
           @update:model-value="updateSimpleLeft"
         />
@@ -291,7 +293,7 @@ function getExprValue(expr: { type: string; path?: string; value?: unknown }): s
           :model-value="getExprValue(simpleCondition.right)"
           :suggestions="suggestions"
           :disabled="disabled"
-          placeholder="Value"
+          :placeholder="t('condition.enterValue')"
           class="ordo-condition-builder__input-right"
           @update:model-value="updateSimpleRight"
         />
@@ -310,8 +312,8 @@ function getExprValue(expr: { type: string; path?: string; value?: unknown }): s
             updateLogicalOperator(($event.target as HTMLSelectElement).value as 'and' | 'or')
           "
         >
-          <option value="and">AND (All match)</option>
-          <option value="or">OR (Any match)</option>
+          <option value="and">AND · {{ t('condition.all') }}</option>
+          <option value="or">OR · {{ t('condition.any') }}</option>
         </select>
         <div class="ordo-condition-builder__logical-line"></div>
       </div>
@@ -335,7 +337,7 @@ function getExprValue(expr: { type: string; path?: string; value?: unknown }): s
             type="button"
             class="ordo-condition-builder__remove-btn"
             :disabled="disabled"
-            title="Remove condition"
+            :title="t('condition.remove')"
             @click="removeLogicalCondition(index)"
           >
             <svg
@@ -358,7 +360,7 @@ function getExprValue(expr: { type: string; path?: string; value?: unknown }): s
           :disabled="disabled"
           @click="addLogicalCondition"
         >
-          + Add Condition
+          + {{ t('condition.add') }}
         </button>
       </div>
     </div>
@@ -371,7 +373,7 @@ function getExprValue(expr: { type: string; path?: string; value?: unknown }): s
         :disabled="disabled"
         :multiline="true"
         :min-rows="2"
-        placeholder="Enter raw expression (e.g. $.age >= 18 && $.status == 'active')"
+        :placeholder="t('condition.expression') + ' ($.age >= 18)'"
         @update:model-value="updateExpression"
       />
     </div>

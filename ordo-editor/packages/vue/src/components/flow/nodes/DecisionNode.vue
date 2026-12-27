@@ -4,11 +4,10 @@
  * 决策节点 - 流程编辑器决策步骤节点（蓝图风格）
  */
 import { computed } from 'vue';
-import { Handle, Position } from '@vue-flow/core';
+import FlowPorts from './FlowPorts.vue';
 import type { DecisionStep } from '@ordo-engine/editor-core';
 import { conditionToString } from '@ordo-engine/editor-core';
 import OrdoIcon from '../../icons/OrdoIcon.vue';
-import { PIN_COLORS } from '../types';
 import { useI18n } from '../../../locale';
 
 import type { StepTraceInfo } from './ExecutionAnnotation.vue';
@@ -47,7 +46,7 @@ function getBranchLabel(branch: { name?: string; condition?: unknown }): string 
   if (branch.name) return branch.name;
   if (branch.condition) {
     const condStr = conditionToString(branch.condition as Parameters<typeof conditionToString>[0]);
-    return condStr.length > 20 ? condStr.slice(0, 20) + '...' : condStr;
+    return condStr;
   }
   return t('step.branch');
 }
@@ -63,21 +62,15 @@ function getBranchTooltip(branch: { condition?: unknown }): string {
 
 <template>
   <div class="flow-node decision-node" :class="{ selected, 'is-start': data.isStart }">
-    <!-- Execution Annotation -->
-    <ExecutionAnnotation
-      v-if="data.executionAnnotation"
-      :trace="data.executionAnnotation"
-      position="top"
-    />
+    <FlowPorts :step="data.step" />
 
     <!-- Node Header -->
     <div class="node-header">
-      <!-- Exec Input Pin (Left) -->
-      <Handle type="target" :position="Position.Left" class="pin pin-exec pin-input" id="input">
-        <svg class="pin-shape" width="10" height="10" viewBox="0 0 10 10">
-          <polygon points="0,0 10,5 0,10" :fill="PIN_COLORS.execInput" class="pin-fill" />
-        </svg>
-      </Handle>
+      <ExecutionAnnotation
+        v-if="data.executionAnnotation"
+        :trace="data.executionAnnotation"
+        position="inline"
+      />
 
       <span class="node-badge start" v-if="data.isStart">{{ t('step.start') }}</span>
       <OrdoIcon name="decision" :size="14" class="node-icon" />
@@ -88,37 +81,19 @@ function getBranchTooltip(branch: { condition?: unknown }): string {
     <!-- Branch Outputs Section -->
     <div class="node-section branches-section" v-if="branchCount > 0">
       <div
-        v-for="branch in branches"
+        v-for="(branch, index) in branches"
         :key="branch.id"
         class="branch-row"
         :title="getBranchTooltip(branch)"
       >
-        <span class="branch-label">{{ getBranchLabel(branch) }}</span>
-        <Handle
-          type="source"
-          :position="Position.Right"
-          class="pin pin-exec pin-output pin-branch"
-          :id="branch.id"
-        >
-          <svg class="pin-shape" width="10" height="10" viewBox="0 0 10 10">
-            <polygon points="0,0 10,5 0,10" :fill="PIN_COLORS.execBranch" class="pin-fill" />
-          </svg>
-        </Handle>
+        <span class="branch-index" v-if="branches.length > 1">{{ index + 1 }}</span
+        ><span class="branch-label">{{ getBranchLabel(branch) }}</span>
       </div>
 
-      <!-- Default branch -->
-      <div class="branch-row branch-default">
+      <!-- Connected defaults are labelled on their own edge. Keeping a
+           second fixed "default" row would mislabel a reordered output. -->
+      <div v-if="!data.step.defaultNextStepId" class="branch-row branch-default">
         <span class="branch-label default-label">{{ t('step.default') }}</span>
-        <Handle
-          type="source"
-          :position="Position.Right"
-          class="pin pin-exec pin-output pin-default"
-          id="default"
-        >
-          <svg class="pin-shape" width="10" height="10" viewBox="0 0 10 10">
-            <polygon points="0,0 10,5 0,10" :fill="PIN_COLORS.execDefault" class="pin-fill" />
-          </svg>
-        </Handle>
       </div>
     </div>
 
@@ -126,32 +101,10 @@ function getBranchTooltip(branch: { condition?: unknown }): string {
     <div class="node-section empty-section" v-else>
       <div class="branch-row branch-default">
         <span class="branch-label default-label">{{ t('step.default') }}</span>
-        <Handle
-          type="source"
-          :position="Position.Right"
-          class="pin pin-exec pin-output pin-default"
-          id="default"
-        >
-          <svg class="pin-shape" width="10" height="10" viewBox="0 0 10 10">
-            <polygon points="0,0 10,5 0,10" :fill="PIN_COLORS.execDefault" class="pin-fill" />
-          </svg>
-        </Handle>
       </div>
     </div>
-
-    <!-- Data Outputs Section (if any assignments) -->
     <div class="node-section data-section" v-if="assignments.length > 0">
       <div v-for="assign in assignments" :key="assign" class="data-row">
-        <Handle
-          type="source"
-          :position="Position.Right"
-          class="pin pin-data pin-output"
-          :id="`data-${assign}`"
-        >
-          <svg class="pin-shape" width="8" height="8" viewBox="0 0 8 8">
-            <circle cx="4" cy="4" r="3.5" :fill="PIN_COLORS.dataPin" class="pin-fill" />
-          </svg>
-        </Handle>
         <span class="data-label">{{ assign }}</span>
       </div>
     </div>
@@ -258,6 +211,11 @@ function getBranchTooltip(branch: { condition?: unknown }): string {
   min-height: 24px;
 }
 
+.branch-index {
+  margin-right: 6px;
+  font-size: 11px;
+  color: var(--ordo-text-tertiary);
+}
 .branch-label {
   font-size: 11px;
   color: var(--ordo-text-secondary, #b0b0b0);
@@ -291,62 +249,5 @@ function getBranchTooltip(branch: { condition?: unknown }): string {
   color: var(--ordo-text-tertiary, #888);
   font-family: var(--ordo-font-mono, monospace);
   padding-left: 16px;
-}
-
-/* Pin styles - Blueprint style triangles and circles */
-.pin {
-  /* Reset Vue Flow handle defaults */
-  width: auto !important;
-  height: auto !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  background: transparent !important;
-  border: none !important;
-  border-radius: 0 !important;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: crosshair;
-}
-
-.pin-shape {
-  display: block;
-  pointer-events: none;
-}
-
-.pin-fill {
-  transition:
-    filter 0.15s ease,
-    fill 0.15s ease;
-}
-
-/* Hover effects - glow only, no size change */
-.pin:hover .pin-fill {
-  filter: drop-shadow(0 0 4px currentColor) brightness(1.2);
-}
-
-/* Input pin positioning (in header) */
-.node-header .pin-input {
-  position: absolute;
-  left: -10px;
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 5px;
-}
-
-/* Output pin positioning (in rows) */
-.pin-output {
-  position: absolute;
-  right: -5px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-/* Data pin positioning */
-.data-row .pin-output {
-  position: absolute;
-  left: -4px;
-  right: auto;
 }
 </style>

@@ -30,8 +30,8 @@ export function initAnalytics(): void {
 
   try {
     // PostHog snippet
-    !(function (t: Document, e: any) {
-      var o: string, n: number, p: HTMLScriptElement, r: HTMLScriptElement | null;
+    (function (t: Document, e: any) {
+      var n: number, p: HTMLScriptElement, r: HTMLScriptElement | null;
       if (!e.__SV && !(window.posthog && window.posthog.__loaded)) {
         window.posthog = e;
         e._i = [];

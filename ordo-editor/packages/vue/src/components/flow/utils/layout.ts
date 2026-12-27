@@ -2,14 +2,13 @@
  * Auto layout utilities for group-based flow layout
  * 基于分组的流程布局工具
  *
- * Layout Strategy (v2 - Intelligent Topology-based):
- * 1. Groups are arranged horizontally (left to right)
- * 2. Nodes within each group are arranged based on topological depth
- * 3. Same-depth nodes are arranged vertically
- * 4. Cross-group edge targets are ordered to minimize crossing
+ * Logical ranks follow topological depth. Cross-group targets use the
+ * previous group's order. Project both cards and bounds into the selected
+ * direction only after measuring the complete layout.
  */
 
 import dagre from 'dagre';
+import { project, vertical } from './direction';
 import type { FlowNode, FlowEdge } from './converter';
 import type { StepGroup } from '@ordo-engine/editor-core';
 
@@ -128,11 +127,16 @@ function calculateNodeWidth(node: FlowNode): number {
 /**
  * Get node dimensions
  */
-function getNodeDimensions(node: FlowNode): NodeDimensions {
+export function getNodeDimensions(node: FlowNode): NodeDimensions {
+  const size = (node as FlowNode & { dimensions?: NodeDimensions }).dimensions;
   return {
-    width: calculateNodeWidth(node),
-    height: calculateNodeHeight(node),
+    width: size?.width || calculateNodeWidth(node),
+    height: size?.height || calculateNodeHeight(node),
   };
+}
+function rankSize(node: FlowNode, direction: LayoutDirection) {
+  const { width, height } = getNodeDimensions(node);
+  return vertical(direction) ? { width: height, height: width } : { width, height };
 }
 
 /**
@@ -186,30 +190,36 @@ function calculateDepths(
     entryNodes = [...nodeIds];
   }
 
-  // BFS to calculate depths
-  const visited = new Set<string>();
-  const queue: Array<{ id: string; depth: number }> = [];
-
-  for (const entryId of entryNodes) {
-    queue.push({ id: entryId, depth: 0 });
-  }
-
-  while (queue.length > 0) {
-    const { id, depth } = queue.shift()!;
-
-    if (visited.has(id)) {
-      // Update depth if we found a longer path
-      depths.set(id, Math.max(depths.get(id) || 0, depth));
-      continue;
-    }
-
-    visited.add(id);
+  // A join must wait for its longest predecessor, including descendants
+  // of a shortcut. A breadth-first visit cannot propagate a later depth.
+  const remaining = new Map(nodeIds.map((id) => [id, incoming.get(id)?.length ?? 0]));
+  const ready = entryNodes.filter((id) => !remaining.get(id));
+  const processed = new Set<string>();
+  for (const id of ready) {
+    processed.add(id);
+    const depth = depths.get(id) ?? 0;
     depths.set(id, depth);
-
-    // Add children
-    for (const targetId of outgoing.get(id) || []) {
-      if (nodeIds.includes(targetId)) {
-        queue.push({ id: targetId, depth: depth + 1 });
+    for (const next of outgoing.get(id) ?? []) {
+      depths.set(next, Math.max(depths.get(next) ?? 0, depth + 1));
+      const count = (remaining.get(next) ?? 0) - 1;
+      remaining.set(next, count);
+      if (count === 0) ready.push(next);
+    }
+  }
+  // Cyclic/incomplete authoring graphs should still be navigable. Break the
+  // first back edge for placement only; keep the drawn edge and rule intact.
+  for (const root of [...entryNodes, ...nodeIds]) {
+    if (processed.has(root)) continue;
+    const queue = [root];
+    for (const id of queue) {
+      if (processed.has(id)) continue;
+      processed.add(id);
+      const depth = depths.get(id) ?? 0;
+      depths.set(id, depth);
+      for (const next of outgoing.get(id) ?? []) {
+        if (processed.has(next)) continue;
+        depths.set(next, Math.max(depths.get(next) ?? 0, depth + 1));
+        queue.push(next);
       }
     }
   }
@@ -521,7 +531,7 @@ export function applyGroupBasedLayout(
     // Calculate dimensions for each node (needed before ordering)
     const nodeLayouts = new Map<string, NodeLayoutInfo>();
     for (const node of nodesInGroup) {
-      const dim = getNodeDimensions(node);
+      const dim = rankSize(node, opts.direction);
       nodeLayouts.set(node.id, {
         node,
         width: dim.width,
@@ -572,7 +582,12 @@ export function applyGroupBasedLayout(
     const depthStartX = new Map<number, number>();
     for (const depth of depthLevels) {
       depthStartX.set(depth, layerX);
-      layerX += depthWidths.get(depth)! + opts.layerSpacingX;
+      layerX += depthWidths.get(depth)!;
+      if (depth !== depthLevels[depthLevels.length - 1]) {
+        // Wider splits need room for a branch label and an unobstructed arrow.
+        const wide = optimizedOrder.get(depth)!.some((id) => (outgoing.get(id)?.length ?? 0) > 2);
+        layerX += wide ? Math.max(172, opts.layerSpacingX) : opts.layerSpacingX;
+      }
     }
 
     // Position nodes
@@ -590,8 +605,9 @@ export function applyGroupBasedLayout(
         const nodeId = nodesAtThisDepth[i];
         const layout = nodeLayouts.get(nodeId)!;
 
-        // Center node horizontally within its depth layer
-        const nodeX = depthStartX.get(depth)! + (layerWidth - layout.width) / 2;
+        // A shared exit face gives bypasses room before the neighbouring
+        // branch turns, even when the source cards have different sizes.
+        const nodeX = depthStartX.get(depth)! + layerWidth - layout.width;
 
         layout.x = nodeX;
         layout.y = nodeY;
@@ -612,8 +628,7 @@ export function applyGroupBasedLayout(
     }
 
     // Calculate group dimensions
-    const groupContentWidth =
-      depthLevels.length > 0 ? layerX - opts.layerSpacingX - currentX - opts.groupPadding : 200;
+    const groupContentWidth = depthLevels.length > 0 ? layerX - currentX - opts.groupPadding : 200;
     const groupWidth = groupContentWidth + opts.groupPadding * 2;
     const groupHeight = maxDepthHeight + opts.groupPadding * 2 + 30; // +30 for header
 
@@ -636,7 +651,7 @@ export function applyGroupBasedLayout(
     let nodeY = opts.startY;
 
     for (const node of ungroupedNodes) {
-      const { height } = getNodeDimensions(node);
+      const { height } = rankSize(node, opts.direction);
 
       updatedNodes.push({
         ...node,
@@ -649,6 +664,37 @@ export function applyGroupBasedLayout(
     }
   }
 
+  // Keep group centres on one track. Anchoring every group at the top
+  // sends a direct continuation through its siblings when group heights differ.
+  const tallest = Math.max(0, ...groupUpdates.map((g) => g.size!.height));
+  const groupShift = new Map<string, number>();
+  for (const group of groupUpdates) {
+    const shift = (tallest - group.size!.height) / 2;
+    group.position!.y += shift;
+    groupShift.set(group.id!, shift);
+  }
+  for (const node of updatedNodes) {
+    node.position.y += groupShift.get(stepToGroup.get(node.id) ?? '') ?? 0;
+  }
+  // Project both steps and group bounds from the same rank coordinates.
+  const end = currentX + opts.startX;
+  for (const node of updatedNodes) {
+    const { x, y } = project(
+      { ...node.position, ...rankSize(node, opts.direction) },
+      end,
+      opts.direction
+    );
+    node.position = { x, y };
+  }
+  for (const group of groupUpdates) {
+    const { x, y, width, height } = project(
+      { ...group.position!, ...group.size! },
+      end,
+      opts.direction
+    );
+    group.position = { x, y };
+    group.size = { width, height };
+  }
   // Re-add existing group nodes with updated positions
   for (const groupNode of existingGroupNodes) {
     // Match by groupId in data or by extracting from node id (group-xxx format)
@@ -660,6 +706,7 @@ export function applyGroupBasedLayout(
       updatedNodes.push({
         ...groupNode,
         position: groupUpdate.position!,
+        data: { ...nodeData, group: { ...nodeData?.group, ...groupUpdate } },
         style: {
           ...groupNode.style,
           width: `${groupUpdate.size!.width}px`,
@@ -674,10 +721,87 @@ export function applyGroupBasedLayout(
   return { nodes: updatedNodes, groupUpdates };
 }
 
-/**
- * Legacy dagre-based layout (for when no groups are defined)
- * 传统的 dagre 布局（当没有定义分组时使用）
- */
+// A rooted decision tree has a natural continuation: follow its longest
+// remaining chain. Tie-breaking uses the original link order. Re-use tracks
+// once a leaf ends, instead of reserving a separate lane for every leaf.
+function layoutTree(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  opts: Required<LayoutOptions>
+): FlowNode[] | null {
+  const root = nodes.find((n) => n.data?.isStart);
+  if (!root || edges.length !== nodes.length - 1) return null;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const children = new Map(nodes.map((n) => [n.id, [] as FlowNode[]]));
+  for (const edge of edges) {
+    const target = byId.get(edge.target);
+    if (!target || !children.has(edge.source)) return null;
+    children.get(edge.source)!.push(target);
+  }
+  const seen = new Set<string>();
+  const queue = [root];
+  for (const node of queue) {
+    if (seen.has(node.id)) return null;
+    seen.add(node.id);
+    queue.push(...children.get(node.id)!);
+  }
+  if (seen.size !== nodes.length) return null;
+  const span = new Map<string, number>();
+  for (const node of queue.reverse()) {
+    const next = children.get(node.id)!;
+    next.sort((a, b) => span.get(b.id)! - span.get(a.id)!);
+    span.set(node.id, 1 + (span.get(next[0]?.id) ?? 0));
+  }
+  const cols: number[] = [],
+    rows: number[] = [];
+  const cells = new Map<string, { col: number; row: number }>();
+  let layer = [root];
+  while (layer.length) {
+    const col = cols.length;
+    cols.push(0);
+    const next: FlowNode[] = [];
+    layer.forEach((node, row) => {
+      const { width, height } = rankSize(node, opts.direction);
+      cells.set(node.id, { col, row });
+      cols[col] = Math.max(cols[col], width);
+      rows[row] = Math.max(rows[row] ?? 0, height);
+      next.push(...children.get(node.id)!);
+    });
+    layer = next;
+  }
+  const rowGap = opts.nodeSpacingY;
+  const colGap = Math.max(
+    opts.layerSpacingX,
+    ...[...children.values()].map((group) => (group.length > 2 ? 140 + group.length * 9 : 0))
+  );
+  function centres(sizes: number[], start: number, gap: number) {
+    let head = start;
+    return sizes.map((size) => {
+      const mid = head + size / 2;
+      head += size + gap;
+      return mid;
+    });
+  }
+  const x = centres(cols, opts.startX, colGap);
+  const y = centres(rows, opts.startY, rowGap);
+  const end = x[x.length - 1] + cols[cols.length - 1] / 2 + opts.startX;
+  return nodes.map((node) => {
+    const { col, row } = cells.get(node.id)!;
+    const { width, height } = rankSize(node, opts.direction);
+    // A one-level fan has no long continuation. Centre its source between
+    // the outer children so that edges spread to both sides of the centreline.
+    const centre =
+      node === root && cols.length === 2 && rows.length > 2 ? (y[0] + y[y.length - 1]) / 2 : y[row];
+    const pos = project(
+      { x: x[col] - width / 2, y: centre - height / 2, width, height },
+      end,
+      opts.direction
+    );
+    return { ...node, position: { x: pos.x, y: pos.y } };
+  });
+}
+
+/** Shared targets, disconnected graphs and cycles use Dagre's layered layout. */
 export function applyDagreLayout(
   nodes: FlowNode[],
   edges: FlowEdge[],
@@ -692,12 +816,14 @@ export function applyDagreLayout(
     return nodes;
   }
 
+  const tree = layoutTree(stepNodes, edges, opts);
+  if (tree) return [...tree, ...groupNodes];
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
   g.setGraph({
     rankdir: opts.direction,
     nodesep: opts.nodeSpacingY,
-    ranksep: opts.groupSpacingX,
+    ranksep: opts.layerSpacingX,
     marginx: 80,
     marginy: 80,
     align: 'UL',

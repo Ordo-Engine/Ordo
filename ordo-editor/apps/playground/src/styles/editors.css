@@ -1,0 +1,482 @@
+/* The workspace frame is shared by all editors. Compact controls stay in this host. */
+.workspace:not(.is-trial) .library {
+  display: none;
+}
+.workbench .workspace main.advanced {
+  padding: 17px 26px 19px;
+}
+.workspace main.advanced > * {
+  max-width: none;
+}
+.workspace main.advanced .workspace-tabs {
+  margin-top: 8px;
+}
+.advanced .workarea {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  margin: 16px 0 0;
+  min-height: 360px;
+  flex: 1 1 auto;
+  gap: 18px;
+}
+.advanced .workarea.withDrawer {
+  grid-template-columns: minmax(0, 1fr) clamp(335px, 30vw, 455px);
+}
+.editor,
+.inspector.narrow {
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--paper);
+  overflow: auto;
+}
+.editor.mode-form,
+.editor.mode-flow {
+  overflow: hidden;
+}
+.editor.mode-flow {
+  display: flex;
+  flex-direction: column;
+}
+.editor.mode-flow > .ordo-flow-editor {
+  flex: 1;
+  min-height: 0;
+}
+.editor .ordo-field-group label,
+.editor .ordo-form-group label,
+.editor .ordo-branch-item .label {
+  font-size: 13px;
+  letter-spacing: 0;
+  color: var(--muted);
+  text-transform: none;
+}
+.editor .ordo-form-group input,
+.editor .ordo-field-group input,
+.editor .ordo-input-base,
+.editor .ordo-expression-input__field {
+  font-size: 14px;
+  min-height: 36px;
+  padding-block: 6px;
+  max-width: 100%;
+  color: var(--ink);
+}
+.editor .ordo-branch-body {
+  padding: 14px;
+}
+.editor .ordo-branch-item {
+  border-radius: 8px;
+  overflow: visible;
+}
+.editor .ordo-branch-header {
+  border-radius: 7px 7px 0 0;
+  background: var(--tint);
+}
+.editor .ordo-branch-item .ordo-branch-row .content {
+  min-width: 0;
+}
+.editor .ordo-table-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  background: var(--tint);
+  overflow: auto;
+  white-space: nowrap;
+  flex-wrap: nowrap;
+}
+.editor .ordo-table-toolbar__left,
+.editor .ordo-table-toolbar__right {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+.editor .ordo-table-toolbar .ordo-table-toolbar__btn {
+  min-height: 33px;
+  font-size: 13px;
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+.editor .vue-flow__minimap {
+  display: none;
+}
+.editor .vue-flow__controls button {
+  height: 32px;
+  width: 32px;
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--paper);
+}
+.editor .vue-flow__controls {
+  box-shadow: 0 1px 6px #19335b18;
+  border-radius: 7px;
+}
+.editor .vue-flow__node .node-header {
+  font-size: 14px;
+}
+.editor .vue-flow__node .node-body {
+  font-size: 13px;
+}
+.editor .vue-flow__node .flow-node.is-executed {
+  box-shadow: 0 0 0 2px var(--good);
+}
+.editor .ordo-decision-table {
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+}
+.editor .ordo-table-toolbar {
+  border: 0;
+  border-radius: 0;
+  justify-content: space-between;
+}
+.editor .ordo-decision-table__scroll {
+  border: 0;
+  border-radius: 0;
+}
+.editor .ordo-decision-table__th {
+  padding: 11px 13px;
+  font-size: 13px;
+}
+.editor .ordo-decision-table__cell,
+.editor .ordo-decision-table__td {
+  min-height: 38px;
+  padding: 11px 14px;
+  font-size: 14px;
+}
+.editor .ordo-decision-table__empty {
+  font-size: 15px;
+}
+.table-note {
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--brand);
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--wash);
+  border-bottom: 1px solid var(--line);
+}
+.editor.mode-json {
+  display: flex;
+  flex-direction: column;
+}
+.editor.mode-json .pane-title {
+  padding: 12px 16px;
+}
+.editor.mode-json pre {
+  flex: 1;
+  border-radius: 0;
+  padding: 20px;
+}
+.inspector.narrow {
+  padding: 16px 18px;
+}
+.narrow .input-block {
+  margin-bottom: 20px;
+}
+.narrow .request-json {
+  height: 162px;
+}
+.narrow .results-content {
+  padding-top: 15px;
+}
+.narrow .outcomes {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.narrow .outcome {
+  padding: 12px 16px;
+}
+.narrow .outcome strong {
+  font-size: 19px;
+  margin: 4px 0;
+}
+.narrow .outcomes .to {
+  display: none;
+}
+.narrow .compare-title h2,
+.narrow .pane-title h2 {
+  font-size: 15px;
+}
+.narrow .results .result-tabs {
+  gap: 12px;
+  justify-content: space-between;
+}
+.narrow .trace-row {
+  display: block;
+}
+.narrow .trace-row span {
+  display: block;
+  text-align: left;
+}
+.debug-tools {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.debug-tools .tool-picker {
+  background: var(--tint);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  overflow: auto;
+  flex-shrink: 0;
+}
+.debug-tools .tool-picker button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.debug-tools .tool-picker button[aria-pressed='true'] {
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--brand);
+}
+.debug-board {
+  padding: 25px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
+  overflow: auto;
+  min-height: 0;
+}
+.debug-board > *,
+.remote-panel {
+  min-width: 0;
+}
+.debug-board .actions,
+.debug-board h2,
+.debug-board p,
+.remote-panel p,
+.remote-panel .actions {
+  margin-bottom: 16px;
+}
+.debug-board .outline,
+.debug-board .box:not(form *),
+.debug-board details {
+  margin-bottom: 15px;
+}
+.debug-tools .debug-page {
+  flex: 1;
+  min-height: 0;
+}
+.debug-tools .debug-sidebar .section-title,
+.debug-tools .debug-sidebar .sidebar-header {
+  font-size: 13px;
+  letter-spacing: 0;
+  padding: 10px 14px;
+}
+.debug-tools .debug-sidebar :is(.source-btn, .mode-btn, .btn, .server-input),
+.debug-tools .debug-page .tab {
+  font-size: 13px;
+  padding: 8px 12px;
+}
+.remote-panel {
+  width: min(720px, 100%);
+  padding: 28px;
+  margin: 0 auto;
+}
+.remote-panel p {
+  color: var(--muted);
+  margin-top: 14px;
+}
+.remote-panel select.box {
+  width: auto;
+}
+
+.editor .vue-flow__node.execution-highlighted {
+  animation: none;
+  filter: none;
+}
+.editor .execution-annotation .status-icon {
+  display: none;
+}
+.editor .execution-annotation .annotation-bubble {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+.editor .execution-annotation .duration {
+  color: var(--muted);
+}
+
+.editor .vue-flow__node .branch-row[title]::before {
+  content: attr(title);
+  font: 12px/1.35 var(--ordo-font-mono);
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.editor .vue-flow__node .branch-row[title] .branch-label {
+  display: none;
+}
+.editor .ordo-table-toolbar__btn--primary {
+  background: #234fdf;
+  color: #fff;
+}
+.editor .ordo-decision-table__scroll {
+  flex: 1;
+}
+
+.editor .ordo-decision-table__row.wasm-hit td {
+  background: var(--wash);
+}
+
+.editor.mode-table:has(.table-note) .ordo-decision-table {
+  height: calc(100% - 42px);
+}
+@media (max-width: 860px) {
+  .editor .vue-flow__controls {
+    display: flex;
+    flex-direction: row;
+    gap: 0;
+    left: 6px;
+    bottom: 6px;
+    margin: 0;
+  }
+  .editor .flow-canvas .vue-flow__controls button {
+    width: 36px;
+    height: 36px;
+  }
+  .editor .path-summary {
+    scrollbar-width: none;
+  }
+}
+
+.editor .show-minimap .vue-flow__minimap {
+  display: block;
+  max-width: 32%;
+  max-height: 32%;
+}
+.editor .vue-flow__node .decision-node {
+  width: 266px;
+  max-width: 266px;
+}
+.editor .vue-flow__node .branch-row[title] .branch-index {
+  order: -1;
+}
+.editor .vue-flow__node .node-title {
+  font-size: 14px;
+}
+.editor .vue-flow__node.execution-dimmed {
+  opacity: 0.78;
+  filter: grayscale(0.25);
+}
+.editor .vue-flow__edge.execution-highlighted .edge-path {
+  animation: none !important;
+  stroke-dasharray: none !important;
+}
+.editor .vue-flow__edge .edge-label-text {
+  font-weight: 550;
+  font-size: 12px;
+  fill: var(--muted);
+}
+.editor .vue-flow__edge .edge-label-bg {
+  stroke: none;
+  fill: var(--paper);
+}
+.editor .vue-flow__edge.execution-dimmed .edge-path {
+  opacity: 0.9;
+}
+.editor .vue-flow__edge.execution-dimmed .edge-label-text,
+.editor .vue-flow__edge.execution-dimmed .edge-label-bg {
+  opacity: 1;
+}
+
+.editor .vue-flow__node .flow-node {
+  border: 1px solid var(--line);
+  box-shadow: none;
+  border-radius: 7px;
+}
+.editor .vue-flow__node .flow-node.selected {
+  border-color: var(--brand);
+  outline: 2px solid var(--wash);
+}
+.editor .vue-flow__node .flow-node .node-header {
+  background: var(--paper);
+  padding: 11px 12px;
+  border-radius: 7px 7px 0 0;
+}
+.editor .vue-flow__node .flow-node .node-type-badge {
+  display: none;
+}
+.editor .vue-flow__node .flow-node .node-badge.start {
+  color: var(--brand);
+  background: none;
+  font-size: 11px;
+  padding: 0;
+}
+.editor .vue-flow__node .flow-node .node-icon {
+  color: var(--muted);
+}
+.editor .vue-flow__node .flow-node .node-title {
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.editor .vue-flow__node .flow-node .node-section {
+  background: var(--paper);
+  border-radius: 0 0 7px 7px;
+}
+.editor .vue-flow__node .flow-node .result-code {
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  padding: 1px 0;
+  overflow-wrap: anywhere;
+}
+.editor .vue-flow__node .flow-node .result-section {
+  justify-content: flex-start;
+}
+.editor .vue-flow__node .flow-node .output-row {
+  padding-left: 12px;
+}
+.editor .vue-flow__node .flow-node .output-value {
+  font-size: 11px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.editor .vue-flow__node .flow-node.terminal-node {
+  width: 266px;
+  max-width: 266px;
+}
+.editor .vue-flow__node .flow-node .node-section.branches-section {
+  padding-block: 12px;
+}
+.editor .vue-flow__node.execution-highlighted .flow-node {
+  border-color: var(--brand) !important;
+}
+.editor .vue-flow__edge.execution-highlighted .edge-path {
+  stroke: var(--brand) !important;
+  filter: none !important;
+}
+.editor .vue-flow__edge.execution-highlighted .edge-arrow {
+  fill: var(--brand) !important;
+  filter: none !important;
+}
+.editor .vue-flow__edge.execution-highlighted .edge-label-text {
+  fill: var(--brand);
+}
+
+@media (max-width: 700px) {
+  .workbench .mode-flow .vue-flow__controls {
+    display: none;
+  }
+  .workbench .mode-flow.editor {
+    height: clamp(480px, calc(100dvh - 205px), 790px);
+  }
+}
+
+.editor .vue-flow__node .flow-node .branch-row {
+  justify-content: flex-start;
+}
+.editor .vue-flow__node .flow-node .branch-index {
+  min-width: 10px;
+}

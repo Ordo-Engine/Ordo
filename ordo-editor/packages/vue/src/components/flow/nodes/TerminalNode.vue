@@ -4,11 +4,10 @@
  * 终结节点 - 流程编辑器终结步骤节点（蓝图风格）
  */
 import { computed } from 'vue';
-import { Handle, Position } from '@vue-flow/core';
+import FlowPorts from './FlowPorts.vue';
 import type { TerminalStep, OutputField } from '@ordo-engine/editor-core';
 import { exprToString } from '@ordo-engine/editor-core';
 import OrdoIcon from '../../icons/OrdoIcon.vue';
-import { PIN_COLORS } from '../types';
 import { useI18n } from '../../../locale';
 import type { StepTraceInfo } from './ExecutionAnnotation.vue';
 import ExecutionAnnotation from './ExecutionAnnotation.vue';
@@ -39,7 +38,7 @@ const resultCode = computed(() => props.data.step.code || 'RESULT');
 function formatOutputValue(output: OutputField): string {
   if (output.value !== undefined) {
     const exprStr = exprToString(output.value);
-    return exprStr.length > 15 ? exprStr.slice(0, 15) + '...' : exprStr;
+    return exprStr;
   }
   return '?';
 }
@@ -47,21 +46,15 @@ function formatOutputValue(output: OutputField): string {
 
 <template>
   <div class="flow-node terminal-node" :class="{ selected, 'is-start': data.isStart }">
-    <!-- Execution Annotation -->
-    <ExecutionAnnotation
-      v-if="data.executionAnnotation"
-      :trace="data.executionAnnotation"
-      position="top"
-    />
+    <FlowPorts :step="data.step" />
 
     <!-- Node Header -->
     <div class="node-header">
-      <!-- Exec Input Pin (Left) -->
-      <Handle type="target" :position="Position.Left" class="pin pin-exec pin-input" id="input">
-        <svg class="pin-shape" width="10" height="10" viewBox="0 0 10 10">
-          <polygon points="0,0 10,5 0,10" :fill="PIN_COLORS.execInput" class="pin-fill" />
-        </svg>
-      </Handle>
+      <ExecutionAnnotation
+        v-if="data.executionAnnotation"
+        :trace="data.executionAnnotation"
+        position="inline"
+      />
 
       <span class="node-badge start" v-if="data.isStart">{{ t('step.start') }}</span>
       <OrdoIcon name="terminal" :size="14" class="node-icon" />
@@ -82,18 +75,6 @@ function formatOutputValue(output: OutputField): string {
         class="output-row"
         :title="`${output.name} = ${formatOutputValue(output)}`"
       >
-        <!-- Data Input (for expression dependencies) -->
-        <Handle
-          type="target"
-          :position="Position.Left"
-          class="pin pin-data pin-input"
-          :id="`data-in-${output.name}`"
-        >
-          <svg class="pin-shape" width="8" height="8" viewBox="0 0 8 8">
-            <circle cx="4" cy="4" r="3.5" :fill="PIN_COLORS.dataPin" class="pin-fill" />
-          </svg>
-        </Handle>
-
         <span class="output-name">{{ output.name }}</span>
         <span class="output-op">=</span>
         <span class="output-value">{{ formatOutputValue(output) }}</span>
@@ -247,55 +228,5 @@ function formatOutputValue(output: OutputField): string {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* Pin styles - Blueprint style triangles and circles */
-.pin {
-  /* Reset Vue Flow handle defaults */
-  width: auto !important;
-  height: auto !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  background: transparent !important;
-  border: none !important;
-  border-radius: 0 !important;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: crosshair;
-}
-
-.pin-shape {
-  display: block;
-  pointer-events: none;
-}
-
-.pin-fill {
-  transition:
-    filter 0.15s ease,
-    fill 0.15s ease;
-}
-
-/* Hover effects - glow only, no size change */
-.pin:hover .pin-fill {
-  filter: drop-shadow(0 0 4px currentColor) brightness(1.2);
-}
-
-/* Input pin positioning (in header) */
-.node-header .pin-input {
-  position: absolute;
-  left: -10px;
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 5px;
-}
-
-/* Data pins in output rows */
-.output-row .pin-input {
-  position: absolute;
-  left: -4px;
-  top: 50%;
-  transform: translateY(-50%);
 }
 </style>

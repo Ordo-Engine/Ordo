@@ -1,0 +1,459 @@
+/* One name bar and one ordered, readable set of routes. The advanced controls
+   are mounted only for the selected step. Measure the pane, not the window. */
+.outline-form {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  container-type: inline-size;
+  --title-size: 29%;
+  --rule-size: 38%;
+}
+.outline-form
+  :is(
+    .outline-bar,
+    .name-field,
+    .manage,
+    .group-bar,
+    .edit-tools,
+    .group-fields,
+    .step-title,
+    .route > span
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.outline-form .outline-bar {
+  justify-content: space-between;
+  padding: 13px 19px;
+  gap: 14px;
+}
+.outline-form .name-field {
+  font-size: 14px;
+  font-weight: 550;
+  flex: 1;
+  min-width: 0;
+}
+.name-field > span {
+  white-space: nowrap;
+  color: var(--muted);
+}
+.outline-form :is(.name-field, .group-fields, .edit-tools) :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 10px;
+  color: var(--ink);
+}
+.outline-form .name-field input {
+  max-width: 325px;
+  font-weight: 600;
+}
+.outline-form .edit-tools select {
+  max-width: 200px;
+}
+.outline-form :is(.manage, .group-fields, .group-bar, .edit-tools) :is(button, summary) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.outline-form :is(.manage, .group-fields, .group-bar, .edit-tools) :is(button, summary):hover {
+  background: var(--wash);
+  color: var(--brand);
+}
+.outline-form .manage .add-menu summary {
+  background: var(--wash);
+  color: var(--brand);
+}
+.add-menu {
+  position: relative;
+}
+.add-menu summary {
+  list-style: none;
+}
+.add-menu summary::-webkit-details-marker {
+  display: none;
+}
+.add-menu > div {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 162px;
+  padding: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 30px #16254c18;
+  border-radius: 8px;
+  z-index: 8;
+}
+.outline-form .add-menu > div button {
+  justify-content: start;
+  min-height: 38px;
+  width: 100%;
+}
+.outline-form .legend,
+.outline-form button.overview {
+  display: grid;
+  grid-template-columns: var(--title-size) var(--rule-size) minmax(0, 1fr) 21px;
+  align-items: center;
+  padding: 10px 20px;
+  width: 100%;
+}
+.outline-form .legend {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--muted);
+  background: var(--tint);
+  border-block: 1px solid var(--line);
+}
+.outline-form .rule-list {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.outline-form .vacant {
+  color: var(--muted);
+  text-align: center;
+  padding: 50px 16px;
+}
+.outline-form .group-bar {
+  padding: 5px 14px;
+  background: var(--tint);
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.outline-form .group-bar .group-title {
+  margin-right: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding-left: 0;
+  color: var(--ink);
+}
+.outline-form .group-title[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.outline-form .group-fields {
+  padding: 12px 16px 12px 19px;
+  border-bottom: 1px solid var(--thin);
+}
+.outline-form .group-fields input {
+  flex: 1;
+}
+.outline-form .group-fields .remove,
+.outline-form .edit-tools .remove {
+  color: var(--bad);
+}
+.outline-form .outline-row {
+  border-bottom: 1px solid var(--thin);
+}
+.outline-form button.overview {
+  min-height: 61px;
+  text-align: left;
+  line-height: 1.42;
+  font-weight: 500;
+  font-size: 14px;
+  white-space: normal;
+  padding-block: 13px;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+.outline-form button.overview:hover {
+  background: var(--tint);
+}
+.outline-form button.overview:focus-visible {
+  outline-offset: -3px;
+}
+
+.outline-form .chosen .overview {
+  background: var(--tint);
+  color: var(--brand);
+}
+.outline-form .step-title {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  padding-right: 16px;
+}
+.outline-form .step-title b {
+  font-weight: 600;
+}
+.outline-form .step-title .decision {
+  color: var(--muted);
+}
+.outline-form .step-title .terminal {
+  color: var(--muted);
+}
+.outline-form .step-title :is(.action, .sub_rule) {
+  color: var(--brand);
+}
+.outline-form .step-title .start {
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--brand);
+  font-weight: 600;
+}
+.outline-form :is(.routes, .route) {
+  display: contents;
+}
+.outline-form .route code {
+  grid-column: 2;
+  color: var(--ink);
+  font: 13px/1.6 var(--ordo-font-mono);
+  padding: 2px 12px 2px 0;
+}
+.outline-form .route code.code {
+  font-size: 13px;
+  color: var(--ink);
+}
+.outline-form .route code.otherwise {
+  font-family: inherit;
+  color: var(--muted);
+}
+.outline-form .route > span {
+  grid-column: 3;
+  color: var(--ink);
+  padding: 2px 9px 2px 0;
+}
+.outline-form .route > span :is(svg) {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.outline-form .route .outputs {
+  font: 13px var(--ordo-font-mono);
+  color: var(--muted);
+}
+.outline-form .route .missing {
+  color: var(--bad);
+}
+.outline-form .fold {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+  color: var(--muted);
+}
+.outline-form .chosen .fold {
+  transform: rotate(180deg);
+  color: var(--brand);
+}
+.outline-form .step-detail {
+  padding: 8px 21px 22px;
+  min-width: 0;
+}
+.outline-form .edit-tools {
+  justify-content: end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+.outline-form .edit-tools .done {
+  color: var(--brand);
+}
+.outline-form .edit-tools .lucide {
+  width: 15px;
+  height: 15px;
+}
+.outline-form .edit-tools select {
+  margin-right: auto;
+}
+.outline-form .issues {
+  padding: 9px 17px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--bad);
+  max-height: 150px;
+  overflow: auto;
+}
+.outline-form .ordo-editor-panel.decision {
+  display: grid;
+  grid-template-columns: minmax(185px, 1fr) minmax(0, 1.6fr);
+  gap: 12px 15px;
+}
+.outline-form .decision > .ordo-section,
+.outline-form .decision > .ordo-form-row:last-child {
+  grid-column: 1/-1;
+}
+.outline-form .decision > .ordo-form-row :is(input, textarea, select) {
+  width: 100%;
+  box-sizing: border-box;
+}
+.outline-form .decision > .ordo-form-row textarea {
+  height: 38px;
+  min-height: 38px;
+}
+.outline-form .decision > .ordo-form-row .ordo-form-group {
+  min-width: 0;
+  width: 100%;
+}
+.outline-form .decision .ordo-branch-header {
+  padding: 6px 12px;
+}
+.outline-form .decision .ordo-branch-body {
+  padding: 12px 14px;
+}
+.outline-form .decision .ordo-section-header .title {
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.outline-form .decision .ordo-branch-actions button {
+  width: 28px;
+  height: 28px;
+}
+.outline-form .decision .ordo-branch-item .ordo-input-transparent {
+  font-size: 13px;
+  color: var(--ink);
+}
+.outline-form
+  .decision
+  :is(.ordo-condition-builder__type-tabs button, .ordo-condition-builder__operator) {
+  font-size: 13px;
+  min-height: 29px;
+}
+.outline-form .ordo-branch-row .content {
+  min-width: 0;
+}
+.outline-form .ordo-expression-input__picker + .ordo-expression-input__indicators {
+  right: 52px;
+}
+.outline-form .ordo-expression-input__field:has(+ .ordo-expression-input__picker) {
+  padding-right: 76px;
+}
+@container (max-width:850px) {
+  .outline-form .legend,
+  .outline-form button.overview {
+    padding-inline: 14px;
+    grid-template-columns: 27% 38% minmax(0, 1fr) 18px;
+  }
+  .outline-form .route code {
+    font-size: 12px;
+  }
+  .outline-form .step-title {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .outline-form .step-detail {
+    padding-inline: 13px;
+  }
+}
+@container (max-width:660px) {
+  .outline-form .outline-bar {
+    flex-wrap: wrap;
+    padding: 10px;
+    gap: 8px;
+  }
+  .outline-form .name-field {
+    flex-basis: 100%;
+  }
+  .outline-form .name-field input {
+    max-width: none;
+  }
+  .outline-form .manage {
+    margin-left: auto;
+  }
+  .outline-form .legend {
+    display: none;
+  }
+  .outline-form .outline-bar {
+    border-bottom: 1px solid var(--line);
+  }
+  .outline-form button.overview {
+    grid-template-columns: 1fr 22px;
+    gap: 8px;
+    padding: 14px;
+  }
+  .outline-form .step-title {
+    grid-column: 1;
+    gap: 7px;
+  }
+  .outline-form .fold {
+    grid-column: 2;
+  }
+  .outline-form .routes {
+    grid-column: 1/-1;
+    display: grid;
+    gap: 4px;
+  }
+  .outline-form .route {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 6px;
+  }
+  .outline-form .route code,
+  .outline-form .route > span {
+    padding: 0;
+    max-width: 100%;
+    font-size: 12px;
+  }
+  .outline-form .edit-tools {
+    justify-content: start;
+  }
+  .outline-form .edit-tools button {
+    font-size: 13px;
+    padding: 4px 6px;
+  }
+  .outline-form .edit-tools select {
+    max-width: none;
+  }
+  .outline-form .group-fields {
+    flex-wrap: wrap;
+  }
+  .outline-form .group-fields input {
+    flex-basis: 100%;
+  }
+  .outline-form .ordo-editor-panel.decision {
+    display: flex;
+  }
+  .outline-form .step-detail {
+    overflow: auto;
+  }
+  .outline-form .step-detail :is(.ordo-condition-builder__row, .ordo-branch-row, .ordo-form-row) {
+    flex-wrap: wrap;
+  }
+  .outline-form .step-detail .ordo-condition-builder__row {
+    grid-template-columns: 88px minmax(0, 1fr);
+  }
+  .outline-form .step-detail .ordo-condition-builder__row .ordo-condition-builder__input-left {
+    grid-column: 1/-1;
+    min-width: 0;
+  }
+  .outline-form .step-detail .ordo-condition-builder__operator {
+    min-width: 0;
+    width: 100%;
+    padding-inline: 5px;
+  }
+  .outline-form .step-detail .ordo-condition-builder__row .ordo-condition-builder__input-right {
+    min-width: 82px;
+  }
+  .outline-form .step-detail .ordo-branch-row .content {
+    flex: 1 1 100%;
+  }
+  .outline-form .step-detail select {
+    max-width: 100%;
+  }
+  .outline-form .step-detail input {
+    min-width: 0;
+  }
+  .outline-form .step-detail .ordo-branch-body {
+    padding: 8px;
+  }
+  .outline-form .step-detail .ordo-input-transparent {
+    width: 50%;
+  }
+}

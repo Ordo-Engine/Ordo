@@ -308,12 +308,10 @@ export function flowToRuleset(
         const outgoingEdges = edges.filter((e) => e.source === node.id);
 
         // Update branch targets
-        for (const branch of decisionStep.branches) {
+        decisionStep.branches = decisionStep.branches.map((branch) => {
           const branchEdge = outgoingEdges.find((e) => e.data?.branchId === branch.id);
-          if (branchEdge) {
-            branch.nextStepId = branchEdge.target;
-          }
-        }
+          return branchEdge ? { ...branch, nextStepId: branchEdge.target } : branch;
+        });
 
         // Update default target
         const defaultEdge = outgoingEdges.find((e) => e.data?.isDefault);

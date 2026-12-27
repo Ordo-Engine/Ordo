@@ -3,10 +3,9 @@
  * SubRule Node - Flow editor sub-rule invocation node
  */
 import { computed } from 'vue';
-import { Handle, Position } from '@vue-flow/core';
+import FlowPorts from './FlowPorts.vue';
 import type { SubRuleStep } from '@ordo-engine/editor-core';
 import OrdoIcon from '../../icons/OrdoIcon.vue';
-import { PIN_COLORS } from '../types';
 import { useI18n } from '../../../locale';
 import type { StepTraceInfo } from './ExecutionAnnotation.vue';
 import ExecutionAnnotation from './ExecutionAnnotation.vue';
@@ -31,18 +30,14 @@ const outputCount = computed(() => props.data.step.outputs?.length ?? 0);
 
 <template>
   <div class="flow-node sub-rule-node" :class="{ selected, 'is-start': data.isStart }">
-    <ExecutionAnnotation
-      v-if="data.executionAnnotation"
-      :trace="data.executionAnnotation"
-      position="top"
-    />
+    <FlowPorts :step="data.step" />
 
     <div class="node-header">
-      <Handle type="target" :position="Position.Left" class="pin pin-exec pin-input" id="input">
-        <svg class="pin-shape" width="10" height="10" viewBox="0 0 10 10">
-          <polygon points="0,0 10,5 0,10" :fill="PIN_COLORS.execInput" class="pin-fill" />
-        </svg>
-      </Handle>
+      <ExecutionAnnotation
+        v-if="data.executionAnnotation"
+        :trace="data.executionAnnotation"
+        position="inline"
+      />
 
       <span class="node-badge start" v-if="data.isStart">{{ t('step.start') }}</span>
       <OrdoIcon name="sub_rule" :size="14" class="node-icon" />
@@ -63,16 +58,6 @@ const outputCount = computed(() => props.data.step.outputs?.length ?? 0);
     <div class="node-section exec-section">
       <div class="exec-row">
         <span class="exec-label">{{ t('step.next') }}</span>
-        <Handle
-          type="source"
-          :position="Position.Right"
-          class="pin pin-exec pin-output pin-default"
-          id="output"
-        >
-          <svg class="pin-shape" width="10" height="10" viewBox="0 0 10 10">
-            <polygon points="0,0 10,5 0,10" :fill="PIN_COLORS.execDefault" class="pin-fill" />
-          </svg>
-        </Handle>
       </div>
     </div>
   </div>
@@ -196,21 +181,5 @@ const outputCount = computed(() => props.data.step.outputs?.length ?? 0);
 .exec-row {
   justify-content: space-between;
   position: relative;
-}
-
-.pin {
-  width: 14px;
-  height: 14px;
-  border: none;
-  background: transparent;
-}
-
-.pin-input {
-  left: -12px;
-  padding: 5px;
-}
-
-.pin-output {
-  right: -19px;
 }
 </style>

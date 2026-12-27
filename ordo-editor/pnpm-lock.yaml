@@ -59,6 +59,9 @@ importers:
 
   apps/playground:
     dependencies:
+      '@lucide/vue':
+        specifier: 1.96.0
+        version: 1.96.0(vue@3.3.0)
       '@ordo-engine/editor-core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -86,9 +89,6 @@ importers:
       dagre:
         specifier: ^0.8.5
         version: 0.8.5
-      driver.js:
-        specifier: ^1.3.1
-        version: 1.3.1
       lz-string:
         specifier: ^1.5.0
         version: 1.5.0
@@ -98,6 +98,9 @@ importers:
       vue-router:
         specifier: ^4.2.0
         version: 4.2.0(vue@3.3.0)
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
     devDependencies:
       '@types/dagre':
         specifier: ^0.7.53
@@ -1278,6 +1281,14 @@ packages:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
     dev: true
+
+  /@lucide/vue@1.96.0(vue@3.3.0):
+    resolution: {integrity: sha512-d7vCKQX8XcYbZHMWEn26w2hkc4uWuqKypY7ig8lt7TSixmMhM0itGukE7M7MM00Jq6ImmwsZozTzpAPRy7vjYg==}
+    peerDependencies:
+      vue: '>=3.0.1'
+    dependencies:
+      vue: 3.3.0
+    dev: false
 
   /@mermaid-js/mermaid-mindmap@9.3.0:
     resolution: {integrity: sha512-IhtYSVBBRYviH1Ehu8gk69pMDF8DSRqXBRDMWrEfHoaMruHeaP2DXA3PBnuwsMaCdPQhlUUcy/7DBLAEIXvCAw==}
@@ -3477,10 +3488,6 @@ packages:
       '@types/trusted-types': 2.0.7
     dev: true
 
-  /driver.js@1.3.1:
-    resolution: {integrity: sha512-MvUdXbqSgEsgS/H9KyWb5Rxy0aE6BhOVT4cssi2x2XjmXea6qQfgdx32XKVLLSqTaIw7q/uxU5Xl3NV7+cN6FQ==}
-    dev: false
-
   /echarts@6.0.0:
     resolution: {integrity: sha512-Tte/grDQRiETQP4xz3iZWSvoHrkCQtwqd6hs+mifXcjrCuo2iKWbajFObuLJVBlDIJlOzgQPd1hsaKt/3+OMkQ==}
     dependencies:
@@ -5592,6 +5599,12 @@ packages:
   /yallist@4.0.0:
     resolution: {integrity: sha512-3wdGidZyq5PB084XLES5TpOSRA3wjXAlIWMhum2kRcv/41Sn2emQ0dycQW4uZXLejwKvg6EsvbdlVL+FYEct7A==}
     dev: true
+
+  /yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+    dev: false
 
   /yocto-queue@0.1.0:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}

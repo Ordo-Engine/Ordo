@@ -72,10 +72,11 @@ function syncFromModel(cell: CellValue) {
 
 watch(() => props.modelValue, syncFromModel, { immediate: true });
 
+// Vue coerces number inputs to numbers, but cleared inputs remain empty strings.
 function buildCellValue(): CellValue {
   switch (cellType.value) {
     case 'exact': {
-      const raw = exactValue.value.trim();
+      const raw = String(exactValue.value).trim();
       if (isBooleanType.value) {
         return { type: 'exact', value: raw.toLowerCase() === 'true' };
       }
@@ -85,8 +86,8 @@ function buildCellValue(): CellValue {
       return { type: 'exact', value: raw };
     }
     case 'range': {
-      const min = rangeMin.value.trim() !== '' ? Number(rangeMin.value) : undefined;
-      const max = rangeMax.value.trim() !== '' ? Number(rangeMax.value) : undefined;
+      const min = String(rangeMin.value).trim() !== '' ? Number(rangeMin.value) : undefined;
+      const max = String(rangeMax.value).trim() !== '' ? Number(rangeMax.value) : undefined;
       return {
         type: 'range',
         min: min !== undefined && !isNaN(min) ? min : undefined,

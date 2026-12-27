@@ -3,8 +3,9 @@
  * OrdoEdge - Custom edge component with tooltip support
  * 自定义边组件，支持条件提示
  */
-import { computed, ref } from 'vue';
-import { getBezierPath, getSmoothStepPath, Position } from '@vue-flow/core';
+import { computed, ref, inject } from 'vue';
+import { geometryKey } from '../utils/direction';
+import { routeLink, arrowPoints as arrow } from '../utils/routing';
 import type { EdgeProps } from '@vue-flow/core';
 import type { FlowEdgeData } from '../utils/converter';
 import { EDGE_COLORS } from '../types';
@@ -13,6 +14,7 @@ import { useI18n } from '../../../locale';
 const props = defineProps<EdgeProps<FlowEdgeData>>();
 
 const { t } = useI18n();
+const graph = inject(geometryKey, null);
 
 const showTooltip = ref(false);
 const tooltipPosition = ref({ x: 0, y: 0 });
@@ -24,7 +26,13 @@ const displayLabel = computed(() => {
 
   // Otherwise determine from data
   if (props.data?.isDefault) return t('step.default');
-  if (props.data?.edgeType === 'exec-branch') return t('step.branch');
+  if (props.data?.edgeType === 'exec-branch') {
+    const keys = [...(graph?.targets.value.get(props.source)?.keys() ?? [])].filter(
+      (id) => id !== 'default'
+    );
+    const index = keys.indexOf(props.data.branchId ?? '');
+    return t('step.branch') + (keys.length > 1 && index >= 0 ? ' ' + (index + 1) : '');
+  }
 
   return '';
 });
@@ -52,78 +60,29 @@ const strokeWidth = computed(() => {
 /** Has condition to show */
 const hasCondition = computed(() => !!props.data?.condition);
 
-/** Get path for the edge */
-const edgePath = computed(() => {
-  if (props.data?.renderStyle === 'step') {
-    const [path] = getSmoothStepPath({
-      sourceX: props.sourceX,
-      sourceY: props.sourceY,
-      sourcePosition: props.sourcePosition,
-      targetX: props.targetX,
-      targetY: props.targetY,
-      targetPosition: props.targetPosition,
-      borderRadius: 10,
-      offset: 20,
-    });
-    return path;
-  }
-
-  // Calculate curvature based on vertical distance (more curve for longer vertical spans)
-  const verticalDistance = Math.abs(props.targetY - props.sourceY);
-  const horizontalDistance = Math.abs(props.targetX - props.sourceX);
-
-  // Adjust curvature: more curve for vertical edges, less for horizontal
-  // This helps separate edges that have similar start/end points
-  const baseCurvature = 0.25;
-  const curvature =
-    horizontalDistance > 0
-      ? baseCurvature + Math.min(0.15, (verticalDistance / horizontalDistance) * 0.1)
-      : baseCurvature;
-
-  const [path] = getBezierPath({
-    sourceX: props.sourceX,
-    sourceY: props.sourceY,
-    sourcePosition: props.sourcePosition,
-    targetX: props.targetX,
-    targetY: props.targetY,
-    targetPosition: props.targetPosition,
-    curvature,
-  });
-  return path;
-});
-
-/** Label position (midpoint) */
-const labelPosition = computed(() => ({
-  x: (props.sourceX + props.targetX) / 2,
-  y: (props.sourceY + props.targetY) / 2,
-}));
-
-/** Arrow points based on target position */
-const arrowPoints = computed(() => {
-  const size = 8;
-  const tx = props.targetX;
-  const ty = props.targetY;
-  const pos = props.targetPosition;
-
-  // Arrow points toward the node based on target position
-  switch (pos) {
-    case Position.Left:
-      // Arrow pointing right (entering from left)
-      return `${tx + size},${ty - size / 2} ${tx},${ty} ${tx + size},${ty + size / 2}`;
-    case Position.Right:
-      // Arrow pointing left (entering from right)
-      return `${tx - size},${ty - size / 2} ${tx},${ty} ${tx - size},${ty + size / 2}`;
-    case Position.Top:
-      // Arrow pointing down (entering from top)
-      return `${tx - size / 2},${ty + size} ${tx},${ty} ${tx + size / 2},${ty + size}`;
-    case Position.Bottom:
-      // Arrow pointing up (entering from bottom)
-      return `${tx - size / 2},${ty - size} ${tx},${ty} ${tx + size / 2},${ty - size}`;
-    default:
-      // Default: arrow pointing left (most common for LR layout)
-      return `${tx - size},${ty - size / 2} ${tx},${ty} ${tx - size},${ty + size / 2}`;
-  }
-});
+const arrivals = computed(() => graph?.incoming.value.get(props.target) ?? []);
+const route = computed(() =>
+  routeLink(
+    { x: props.sourceX, y: props.sourceY },
+    { x: props.targetX, y: props.targetY },
+    props.sourcePosition,
+    props.data?.renderStyle === 'step',
+    graph?.boxes.value ?? new Map(),
+    props.source,
+    props.target,
+    arrivals.value.length <= 1 ? graph?.targets.value.get(props.source)?.size : 1,
+    arrivals.value,
+    graph?.bypass.value.get(props.source)?.get(props.sourceHandleId ?? '')
+  )
+);
+const edgePath = computed(() => route.value.path);
+const labelPosition = computed(() => route.value.label);
+const arrowPoints = computed(() =>
+  arrow({ x: props.targetX, y: props.targetY }, props.targetPosition)
+);
+const labelWidth = computed(() =>
+  Array.from(displayLabel.value).reduce((w, c) => w + (/[^\x00-\x7F]/.test(c) ? 12 : 7), 14)
+);
 
 /** Handle mouse enter on edge */
 function handleMouseEnter(event: MouseEvent) {
@@ -177,11 +136,11 @@ function handleMouseMove(event: MouseEvent) {
     <!-- Edge label -->
     <g v-if="displayLabel" :transform="`translate(${labelPosition.x}, ${labelPosition.y})`">
       <rect
-        :x="-displayLabel.length * 3.5 - 6"
+        :x="-labelWidth / 2"
         y="-10"
-        :width="displayLabel.length * 7 + 12"
+        :width="labelWidth"
         height="20"
-        rx="3"
+        rx="6"
         class="edge-label-bg"
       />
       <text class="edge-label-text" text-anchor="middle" dominant-baseline="middle">
@@ -236,7 +195,7 @@ function handleMouseMove(event: MouseEvent) {
 }
 
 .edge-label-text {
-  font-size: 10px;
+  font-size: 11px;
   fill: var(--ordo-text-secondary, #b0b0b0);
   font-family: var(--ordo-font-sans);
 }
@@ -257,7 +216,7 @@ function handleMouseMove(event: MouseEvent) {
 }
 
 .edge-tooltip .tooltip-header {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--ordo-text-tertiary, #888);
   text-transform: uppercase;

@@ -4,6 +4,8 @@
  * 表达式输入组件，支持语法高亮和自动补全
  */
 import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
+import { useI18n } from '../../locale';
+const { t } = useI18n();
 
 export interface FieldSuggestion {
   /** Field path (e.g., "user.name") */
@@ -465,10 +467,10 @@ onUnmounted(() => {
         v-if="suggestions.length > 0 && !disabled"
         type="button"
         class="ordo-expression-input__picker"
-        title="Choose fact or concept"
+        :title="t('condition.selectField')"
         @mousedown.prevent="openSuggestions"
       >
-        字段
+        {{ t('common.field') }}
       </button>
 
       <!-- Indicators container -->

@@ -25,6 +25,15 @@ export interface LocaleMessages {
     endFlow: string;
   };
   condition: {
+    simple: string;
+    group: string;
+    expression: string;
+    add: string;
+    remove: string;
+    all: string;
+    any: string;
+    moveUp: string;
+    moveDown: string;
     selectField: string;
     selectOperator: string;
     enterValue: string;
@@ -251,6 +260,15 @@ const en: LocaleMessages = {
     endFlow: '-- End Flow --',
   },
   condition: {
+    simple: 'Simple',
+    group: 'Group',
+    expression: 'Expression',
+    add: 'Add condition',
+    remove: 'Remove condition',
+    all: 'Match all',
+    any: 'Match any',
+    moveUp: 'Move up',
+    moveDown: 'Move down',
     selectField: 'Select field',
     selectOperator: 'Select operator',
     enterValue: 'Enter value',
@@ -478,6 +496,15 @@ const zhCN: LocaleMessages = {
     endFlow: '-- 结束流程 --',
   },
   condition: {
+    simple: '简单条件',
+    group: '组合条件',
+    expression: '表达式',
+    add: '添加条件',
+    remove: '移除条件',
+    all: '全部匹配',
+    any: '任一匹配',
+    moveUp: '上移',
+    moveDown: '下移',
     selectField: '选择字段',
     selectOperator: '选择运算符',
     enterValue: '输入值',
@@ -544,7 +571,7 @@ const zhCN: LocaleMessages = {
     setAsStart: '设为起始',
     branches: '分支条件',
     nextStep: '下一步',
-    defaultNext: '默认分支 (Else)',
+    defaultNext: '默认分支',
     addBranch: '添加分支',
     assignments: '变量赋值',
     addAssignment: '添加变量',
@@ -704,6 +731,15 @@ const zhTW: LocaleMessages = {
     endFlow: '-- 結束流程 --',
   },
   condition: {
+    simple: '簡單條件',
+    group: '組合條件',
+    expression: '運算式',
+    add: '新增條件',
+    remove: '移除條件',
+    all: '全部符合',
+    any: '符合任一',
+    moveUp: '上移',
+    moveDown: '下移',
     selectField: '選擇欄位',
     selectOperator: '選擇運算子',
     enterValue: '輸入值',
@@ -770,7 +806,7 @@ const zhTW: LocaleMessages = {
     setAsStart: '設為起始',
     branches: '分支條件',
     nextStep: '下一步',
-    defaultNext: '預設分支 (Else)',
+    defaultNext: '預設分支',
     addBranch: '新增分支',
     assignments: '變數賦值',
     addAssignment: '新增變數',

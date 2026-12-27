@@ -4,7 +4,8 @@
  * VS Code style integrated debugger
  */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
-import { OrdoIcon, convertToEngineFormat } from '@ordo-engine/editor-vue';
+import { t } from '../locale';
+import { OrdoIcon, convertFromEngineFormat, convertToEngineFormat } from '@ordo-engine/editor-vue';
 import type { RuleSet } from '@ordo-engine/editor-core';
 import { RuleExecutor } from '@ordo-engine/editor-core';
 
@@ -58,7 +59,7 @@ interface JITAnalysisResult {
 // Props
 const props = defineProps<{
   externalRuleset?: RuleSet | null;
-  trigger?: number;
+  input: string;
 }>();
 
 // Debug mode: 'expression' or 'ruleset'
@@ -81,7 +82,7 @@ const activeExprTab = ref<'ast' | 'bytecode' | 'trace'>('ast');
 // RuleSet mode state
 const rulesetSource = ref<'json' | 'editor' | 'server'>('json');
 const rulesetJson = ref('');
-const rulesetInputJson = ref('{\n  "user": {\n    "age": 25,\n    "level": "vip"\n  }\n}');
+const rulesetInputJson = ref(props.input);
 const rulesetResult = ref<any>(null);
 const isExecutingRuleset = ref(false);
 const activeRulesetTab = ref<'overview' | 'steps' | 'variables' | 'expressions' | 'jit'>(
@@ -97,11 +98,20 @@ const exprJitResult = ref<any>(null);
 
 // Rule executor for JIT analysis
 const ruleExecutor = new RuleExecutor();
+watch([expression, contextJson], () => {
+  evalResult.value = null;
+  exprJitResult.value = null;
+});
+watch([rulesetJson, rulesetInputJson], () => {
+  rulesetResult.value = null;
+  jitAnalysisResult.value = null;
+});
 
 // Function to load ruleset from external source
 function loadExternalRuleset(ruleset: RuleSet) {
   debugMode.value = 'ruleset';
   rulesetSource.value = 'editor';
+  rulesetResult.value = null;
   // Convert to engine format (backend-compatible JSON)
   try {
     const engineFormat = convertToEngineFormat(ruleset);
@@ -111,16 +121,6 @@ function loadExternalRuleset(ruleset: RuleSet) {
       e instanceof Error ? e.message : 'Failed to convert ruleset to engine format';
   }
 }
-
-// Watch for trigger changes (when Debug button is clicked)
-watch(
-  () => props.trigger,
-  () => {
-    if (props.externalRuleset) {
-      loadExternalRuleset(props.externalRuleset);
-    }
-  }
-);
 
 // Also watch for initial load
 watch(
@@ -134,7 +134,7 @@ watch(
 );
 
 // Panel sizes
-const leftPanelWidth = ref(280);
+const leftPanelWidth = ref(332);
 const bottomPanelHeight = ref(200);
 const showBottomPanel = ref(true);
 
@@ -375,7 +375,8 @@ async function analyzeRulesetJit() {
     // Parse the ruleset JSON
     let ruleset: RuleSet;
     try {
-      ruleset = JSON.parse(rulesetJson.value);
+      const raw = JSON.parse(rulesetJson.value);
+      ruleset = raw.config?.entry_step ? convertFromEngineFormat(raw) : raw;
     } catch {
       // If parsing fails, use client-side heuristic analysis
       jitAnalysisResult.value = analyzeRulesetJitClient(rulesetJson.value) as any;
@@ -524,11 +525,10 @@ const statusColor = computed(() => {
 
 // Lifecycle hooks
 onMounted(() => {
+  // Connection is explicit. Opening the debugger never contacts a server.
   // Add resize event listeners
   document.addEventListener('mousemove', handleMouseMove);
   document.addEventListener('mouseup', handleMouseUp);
-  // Auto-connect
-  connect();
 });
 
 onUnmounted(() => {
@@ -542,34 +542,36 @@ onUnmounted(() => {
     <!-- Left Sidebar: Connection & Context -->
     <aside class="debug-sidebar" :style="{ width: leftPanelWidth + 'px' }">
       <div class="sidebar-header">
-        <span>DEBUG</span>
+        <span>{{ t('调试', 'DEBUG', '除錯') }}</span>
       </div>
 
       <div class="sidebar-content">
         <!-- Mode Selector -->
         <div class="sidebar-section">
-          <div class="section-title">MODE</div>
+          <div class="section-title">{{ t('模式', 'MODE', '模式') }}</div>
           <div class="mode-selector">
             <button
               class="mode-btn"
               :class="{ active: debugMode === 'expression' }"
               @click="debugMode = 'expression'"
             >
-              Expression
+              {{ t('表达式', 'Expression', '運算式') }}
             </button>
             <button
               class="mode-btn"
               :class="{ active: debugMode === 'ruleset' }"
               @click="debugMode = 'ruleset'"
             >
-              RuleSet
+              {{ t('规则集', 'RuleSet', '規則集') }}
             </button>
           </div>
         </div>
 
         <!-- Connection Section -->
         <div class="sidebar-section">
-          <div class="section-title">SERVER CONNECTION</div>
+          <div class="section-title">
+            {{ t('连接调试服务', 'SERVER CONNECTION', '連線至除錯服務') }}
+          </div>
 
           <div class="connection-form">
             <div class="input-row">
@@ -589,9 +591,15 @@ onUnmounted(() => {
                 :disabled="connectionStatus === 'connecting'"
                 @click="connect"
               >
-                {{ connectionStatus === 'connecting' ? 'Connecting...' : 'Connect' }}
+                {{
+                  connectionStatus === 'connecting'
+                    ? t('正在连接…', 'Connecting…', '連線中…')
+                    : t('连接', 'Connect', '連線')
+                }}
               </button>
-              <button v-else class="btn danger" @click="disconnect">Disconnect</button>
+              <button v-else class="btn danger" @click="disconnect">
+                {{ t('断开连接', 'Disconnect', '中斷連線') }}
+              </button>
             </div>
 
             <!-- Status -->
@@ -601,9 +609,13 @@ onUnmounted(() => {
                 {{
                   connectionStatus === 'connected'
                     ? isDebugMode
-                      ? 'Debug Mode'
-                      : 'Connected (No Debug)'
-                    : connectionStatus
+                      ? t('调试模式', 'Debug mode', '除錯模式')
+                      : t('已连接，未启用调试', 'Debugging off', '已連線，未啟用除錯')
+                    : connectionStatus === 'connecting'
+                      ? t('正在连接', 'Connecting', '連線中')
+                      : connectionStatus === 'error'
+                        ? t('连接失败', 'Failed to connect', '連線失敗')
+                        : t('未连接', 'Disconnected', '未連線')
                 }}
               </span>
             </div>
@@ -614,18 +626,18 @@ onUnmounted(() => {
 
         <!-- Server Info -->
         <div v-if="serverInfo" class="sidebar-section">
-          <div class="section-title">SERVER INFO</div>
+          <div class="section-title">{{ t('服务信息', 'SERVER INFO', '服務資訊') }}</div>
           <div class="info-list">
             <div class="info-row">
-              <span class="info-label">Version</span>
+              <span class="info-label">{{ t('版本', 'Version', '版本') }}</span>
               <span class="info-value">{{ serverInfo.version }}</span>
             </div>
             <div class="info-row">
-              <span class="info-label">Storage</span>
+              <span class="info-label">{{ t('存储', 'Storage', '儲存') }}</span>
               <span class="info-value">{{ serverInfo.storage?.mode }}</span>
             </div>
             <div class="info-row">
-              <span class="info-label">Rules</span>
+              <span class="info-label">{{ t('规则', 'Rules', '規則') }}</span>
               <span class="info-value">{{ serverInfo.storage?.rules_count }}</span>
             </div>
           </div>
@@ -655,7 +667,7 @@ onUnmounted(() => {
 
         <!-- RuleSet Source (RuleSet mode only) -->
         <div v-if="debugMode === 'ruleset'" class="sidebar-section">
-          <div class="section-title">RULESET SOURCE</div>
+          <div class="section-title">{{ t('规则来源', 'RULESET SOURCE', '規則來源') }}</div>
           <div class="source-selector">
             <button
               class="source-btn"
@@ -669,7 +681,7 @@ onUnmounted(() => {
               :class="{ active: rulesetSource === 'editor' }"
               @click="rulesetSource = 'editor'"
             >
-              Editor
+              {{ t('编辑器', 'Editor', '編輯器') }}
             </button>
             <button
               class="source-btn"
@@ -679,7 +691,7 @@ onUnmounted(() => {
                 loadAvailableRulesets();
               "
             >
-              Server
+              {{ t('服务器', 'Server', '伺服器') }}
             </button>
           </div>
 
@@ -690,7 +702,7 @@ onUnmounted(() => {
               class="ruleset-select"
               @change="loadRuleset(selectedRulesetName)"
             >
-              <option value="">Select a ruleset...</option>
+              <option value="">{{ t('选择规则集', 'Select a ruleset...', '選擇規則集') }}</option>
               <option v-for="rs in availableRulesets" :key="rs.name" :value="rs.name">
                 {{ rs.name }} (v{{ rs.version }})
               </option>
@@ -703,7 +715,9 @@ onUnmounted(() => {
               Click "Debug Current" in the editor to send the ruleset here
             </div>
             <div v-else class="info-message success">
-              ✓ Ruleset loaded from editor ({{ Math.round(rulesetJson.length / 1024) }}KB)
+              {{ t('已载入编辑器中的规则', 'Loaded from editor', '已載入編輯器中的規則') }} ({{
+                Math.round(rulesetJson.length / 1024)
+              }}KB)
             </div>
           </div>
         </div>
@@ -713,7 +727,9 @@ onUnmounted(() => {
           v-if="debugMode === 'ruleset' && rulesetJson && rulesetSource !== 'json'"
           class="sidebar-section"
         >
-          <div class="section-title">RULESET JSON (READ-ONLY)</div>
+          <div class="section-title">
+            {{ t('规则 JSON（只读）', 'RULESET JSON (READ-ONLY)', '規則 JSON（唯讀）') }}
+          </div>
           <textarea
             :value="rulesetJson"
             class="context-input"
@@ -725,7 +741,7 @@ onUnmounted(() => {
 
         <!-- RuleSet JSON (RuleSet mode with JSON source - editable) -->
         <div v-if="debugMode === 'ruleset' && rulesetSource === 'json'" class="sidebar-section">
-          <div class="section-title">RULESET JSON</div>
+          <div class="section-title">{{ t('规则 JSON', 'RULESET JSON', '規則 JSON') }}</div>
           <textarea
             v-model="rulesetJson"
             class="context-input"
@@ -736,7 +752,7 @@ onUnmounted(() => {
 
         <!-- Input Data (RuleSet mode) -->
         <div v-if="debugMode === 'ruleset'" class="sidebar-section">
-          <div class="section-title">INPUT (JSON)</div>
+          <div class="section-title">{{ t('输入 JSON', 'INPUT (JSON)', '輸入 JSON') }}</div>
           <textarea
             v-model="rulesetInputJson"
             class="context-input"
@@ -747,7 +763,7 @@ onUnmounted(() => {
 
         <!-- Context Section (Expression mode only) -->
         <div v-if="debugMode === 'expression'" class="sidebar-section">
-          <div class="section-title">CONTEXT (JSON)</div>
+          <div class="section-title">{{ t('上下文 JSON', 'CONTEXT (JSON)', '上下文 JSON') }}</div>
           <textarea
             v-model="contextJson"
             class="context-input"
@@ -765,7 +781,7 @@ onUnmounted(() => {
     <main class="debug-main">
       <!-- Expression Input Bar (Expression mode) -->
       <div v-if="debugMode === 'expression'" class="expression-bar">
-        <div class="expression-label">Expression:</div>
+        <div class="expression-label">{{ t('表达式', 'Expression', '運算式') }}</div>
         <input
           v-model="expression"
           type="text"
@@ -773,19 +789,33 @@ onUnmounted(() => {
           placeholder="age > 18 && status == 'active'"
           @keyup.enter="evaluate"
         />
+        <button
+          class="eval-btn"
+          :disabled="!isDebugMode || isAnalyzingJit"
+          @click="analyzeExpressionJit"
+        >
+          JIT
+        </button>
         <button class="eval-btn" :disabled="!isDebugMode || isEvaluating" @click="evaluate">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
             <path d="M8 5v14l11-7z" />
           </svg>
-          {{ isEvaluating ? 'Running...' : 'Evaluate' }}
+          {{ isEvaluating ? t('运行中…', 'Running…', '執行中…') : t('求值', 'Evaluate') }}
         </button>
       </div>
 
+      <pre v-if="debugMode === 'expression' && exprJitResult">{{
+        JSON.stringify(exprJitResult, null, 2)
+      }}</pre>
       <!-- RuleSet Execute Bar (RuleSet mode) -->
       <div v-if="debugMode === 'ruleset'" class="expression-bar">
-        <div class="expression-label">RuleSet:</div>
+        <div class="expression-label">{{ t('规则集', 'Rule set', '規則集') }}</div>
         <div class="ruleset-info">
-          {{ rulesetJson ? 'Ready' : 'Enter RuleSet JSON' }}
+          {{
+            rulesetJson
+              ? t('就绪', 'Ready', '就緒')
+              : t('填写规则 JSON', 'Enter rule JSON', '填寫規則 JSON')
+          }}
         </div>
         <button
           class="eval-btn"
@@ -795,7 +825,9 @@ onUnmounted(() => {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
             <path d="M8 5v14l11-7z" />
           </svg>
-          {{ isExecutingRuleset ? 'Executing...' : 'Execute' }}
+          {{
+            isExecutingRuleset ? t('执行中…', 'Running…', '執行中…') : t('执行', 'Execute', '執行')
+          }}
         </button>
       </div>
 
@@ -834,6 +866,9 @@ onUnmounted(() => {
       <div v-if="debugMode === 'expression'" class="debug-tabs">
         <div
           class="tab"
+          role="button"
+          tabindex="0"
+          @keydown.enter="($event.currentTarget as HTMLElement).click()"
           :class="{ active: activeExprTab === 'ast' }"
           @click="activeExprTab = 'ast'"
         >
@@ -841,17 +876,23 @@ onUnmounted(() => {
         </div>
         <div
           class="tab"
+          role="button"
+          tabindex="0"
+          @keydown.enter="($event.currentTarget as HTMLElement).click()"
           :class="{ active: activeExprTab === 'bytecode' }"
           @click="activeExprTab = 'bytecode'"
         >
-          Bytecode
+          {{ t('字节码', 'Bytecode', '位元碼') }}
         </div>
         <div
           class="tab"
+          role="button"
+          tabindex="0"
+          @keydown.enter="($event.currentTarget as HTMLElement).click()"
           :class="{ active: activeExprTab === 'trace' }"
           @click="activeExprTab = 'trace'"
         >
-          Trace
+          {{ t('轨迹', 'Trace', '軌跡') }}
           <span v-if="evalResult?.eval_steps" class="tab-badge">{{
             evalResult.eval_steps.length
           }}</span>
@@ -862,37 +903,52 @@ onUnmounted(() => {
       <div v-if="debugMode === 'ruleset'" class="debug-tabs">
         <div
           class="tab"
+          role="button"
+          tabindex="0"
+          @keydown.enter="($event.currentTarget as HTMLElement).click()"
           :class="{ active: activeRulesetTab === 'overview' }"
           @click="activeRulesetTab = 'overview'"
         >
-          Overview
+          {{ t('概览', 'Overview', '概覽') }}
         </div>
         <div
           class="tab"
+          role="button"
+          tabindex="0"
+          @keydown.enter="($event.currentTarget as HTMLElement).click()"
           :class="{ active: activeRulesetTab === 'steps' }"
           @click="activeRulesetTab = 'steps'"
         >
-          Steps
+          {{ t('步骤', 'Steps', '步驟') }}
           <span v-if="rulesetResult?.rule_trace?.steps" class="tab-badge">{{
             rulesetResult.rule_trace.steps.length
           }}</span>
         </div>
         <div
           class="tab"
+          role="button"
+          tabindex="0"
+          @keydown.enter="($event.currentTarget as HTMLElement).click()"
           :class="{ active: activeRulesetTab === 'variables' }"
           @click="activeRulesetTab = 'variables'"
         >
-          Variables
+          {{ t('变量', 'Variables', '變數') }}
         </div>
         <div
           class="tab"
+          role="button"
+          tabindex="0"
+          @keydown.enter="($event.currentTarget as HTMLElement).click()"
           :class="{ active: activeRulesetTab === 'expressions' }"
           @click="activeRulesetTab = 'expressions'"
         >
-          Expressions
+          {{ t('表达式', 'Expressions', '運算式') }}
         </div>
         <div
           class="tab jit-tab"
+          role="button"
+          tabindex="0"
+          @keydown.enter="($event.currentTarget as HTMLElement).click()"
           :class="{ active: activeRulesetTab === 'jit' }"
           @click="
             activeRulesetTab = 'jit';
@@ -909,7 +965,7 @@ onUnmounted(() => {
           >
             <path d="M13 2L3 14h8l-1 8 10-12h-8l1-8z" />
           </svg>
-          JIT Analysis
+          {{ t('JIT 分析', 'JIT analysis') }}
           <span
             v-if="jitAnalysisResult"
             class="tab-badge"
@@ -987,7 +1043,7 @@ onUnmounted(() => {
         <div v-if="activeRulesetTab === 'overview'" class="ruleset-panel">
           <div v-if="rulesetResult" class="overview-content">
             <div class="overview-section">
-              <h3>Execution Result</h3>
+              <h3>{{ t('执行结果', 'Execution Result', '執行結果') }}</h3>
               <div class="info-grid">
                 <div class="info-item">
                   <span class="info-label">Code:</span>
@@ -1006,7 +1062,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div class="overview-section">
-              <h3>Output</h3>
+              <h3>{{ t('输出', 'Output', '輸出') }}</h3>
               <pre class="output-json">{{
                 JSON.stringify(rulesetResult.result.output, null, 2)
               }}</pre>
@@ -1014,7 +1070,15 @@ onUnmounted(() => {
           </div>
           <div v-else class="empty-state">
             <OrdoIcon name="terminal" :size="32" />
-            <p>Execute a ruleset to see the overview</p>
+            <p>
+              {{
+                t(
+                  '连接已启用调试模式的服务，运行规则查看详情。',
+                  'Execute a ruleset to see the overview',
+                  '連線至已啟用除錯模式的伺服器，執行規則查看詳情。'
+                )
+              }}
+            </p>
           </div>
         </div>
 
@@ -1245,7 +1309,7 @@ onUnmounted(() => {
             </svg>
             <p>Load a ruleset and click "JIT Analysis" to analyze JIT compatibility</p>
             <button v-if="rulesetJson" class="analyze-btn" @click="analyzeRulesetJit">
-              Analyze Ruleset
+              {{ t('分析规则', 'Analyze Ruleset', '分析規則') }}
             </button>
           </div>
         </div>
@@ -1260,7 +1324,7 @@ onUnmounted(() => {
         <!-- Resize handle for bottom panel -->
         <div class="resize-handle top" @mousedown="startResizeBottom"></div>
         <div class="panel-header">
-          <span>OUTPUT</span>
+          <span>{{ t('输出', 'OUTPUT', '輸出') }}</span>
           <button class="panel-close" @click="showBottomPanel = false">
             <svg
               width="12"
@@ -1276,11 +1340,19 @@ onUnmounted(() => {
           </button>
         </div>
         <div class="panel-content">
-          <div v-if="evalResult" class="output-json">
-            <pre>{{ JSON.stringify(evalResult, null, 2) }}</pre>
+          <div v-if="debugMode === 'ruleset' ? rulesetResult : evalResult" class="output-json">
+            <pre>{{
+              JSON.stringify(debugMode === 'ruleset' ? rulesetResult : evalResult, null, 2)
+            }}</pre>
           </div>
           <div v-else class="output-placeholder">
-            No output yet. Evaluate an expression to see results.
+            {{
+              t(
+                '运行后在此查看输出。',
+                'No output yet. Evaluate an expression to see results.',
+                '執行後在此查看輸出。'
+              )
+            }}
           </div>
         </div>
       </div>
@@ -1724,13 +1796,11 @@ onUnmounted(() => {
   padding: 4px 12px;
   font-size: 11px;
   font-family: var(--ordo-font-mono);
-  border-left: 2px solid transparent;
-  transition: all 0.15s;
+  transition: background 0.15s;
 }
 
 .instruction-item:hover {
   background: var(--ordo-bg-item-hover);
-  border-left-color: var(--ordo-accent);
 }
 
 .inst-idx {
@@ -2274,15 +2344,9 @@ onUnmounted(() => {
   background: var(--ordo-bg-item);
   border: 1px solid var(--ordo-border-color);
   border-radius: var(--ordo-radius-sm);
-  border-left: 3px solid var(--ordo-border-color);
-}
-
-.jit-expr-item.compatible {
-  border-left-color: #f59e0b;
 }
 
 .jit-expr-item.incompatible {
-  border-left-color: var(--ordo-text-tertiary);
   opacity: 0.8;
 }
 

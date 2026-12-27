@@ -29,7 +29,8 @@ export function encodeShare(payload: SharePayload): string | null {
 
 /** Decode a `#share=…` hash back into a payload, or null if absent/malformed. */
 export function decodeShare(hash: string): SharePayload | null {
-  if (!hash.startsWith(HASH_PREFIX)) return null;
+  if (!hash.startsWith(HASH_PREFIX) || hash.length > HASH_PREFIX.length + MAX_ENCODED_LENGTH)
+    return null;
   try {
     const json = decompressFromEncodedURIComponent(hash.slice(HASH_PREFIX.length));
     if (!json) return null;

@@ -4,11 +4,10 @@
  * 动作节点 - 流程编辑器动作步骤节点（蓝图风格）
  */
 import { computed } from 'vue';
-import { Handle, Position } from '@vue-flow/core';
+import FlowPorts from './FlowPorts.vue';
 import type { ActionStep, VariableAssignment } from '@ordo-engine/editor-core';
 import { exprToString } from '@ordo-engine/editor-core';
 import OrdoIcon from '../../icons/OrdoIcon.vue';
-import { PIN_COLORS } from '../types';
 import { useI18n } from '../../../locale';
 import type { StepTraceInfo } from './ExecutionAnnotation.vue';
 import ExecutionAnnotation from './ExecutionAnnotation.vue';
@@ -48,21 +47,15 @@ function formatValue(assignment: VariableAssignment): string {
 
 <template>
   <div class="flow-node action-node" :class="{ selected, 'is-start': data.isStart }">
-    <!-- Execution Annotation -->
-    <ExecutionAnnotation
-      v-if="data.executionAnnotation"
-      :trace="data.executionAnnotation"
-      position="top"
-    />
+    <FlowPorts :step="data.step" />
 
     <!-- Node Header -->
     <div class="node-header">
-      <!-- Exec Input Pin (Left) -->
-      <Handle type="target" :position="Position.Left" class="pin pin-exec pin-input" id="input">
-        <svg class="pin-shape" width="10" height="10" viewBox="0 0 10 10">
-          <polygon points="0,0 10,5 0,10" :fill="PIN_COLORS.execInput" class="pin-fill" />
-        </svg>
-      </Handle>
+      <ExecutionAnnotation
+        v-if="data.executionAnnotation"
+        :trace="data.executionAnnotation"
+        position="inline"
+      />
 
       <span class="node-badge start" v-if="data.isStart">{{ t('step.start') }}</span>
       <OrdoIcon name="action" :size="14" class="node-icon" />
@@ -78,33 +71,9 @@ function formatValue(assignment: VariableAssignment): string {
         class="var-row"
         :title="`${assign.name} = ${formatValue(assign)}`"
       >
-        <!-- Data Input (optional, for expression dependencies) -->
-        <Handle
-          type="target"
-          :position="Position.Left"
-          class="pin pin-data pin-input"
-          :id="`data-in-${assign.name}`"
-        >
-          <svg class="pin-shape" width="8" height="8" viewBox="0 0 8 8">
-            <circle cx="4" cy="4" r="3.5" :fill="PIN_COLORS.dataPin" class="pin-fill" />
-          </svg>
-        </Handle>
-
         <span class="var-name">{{ assign.name }}</span>
         <span class="var-op">=</span>
         <span class="var-value">{{ formatValue(assign) }}</span>
-
-        <!-- Data Output -->
-        <Handle
-          type="source"
-          :position="Position.Right"
-          class="pin pin-data pin-output"
-          :id="`data-out-${assign.name}`"
-        >
-          <svg class="pin-shape" width="8" height="8" viewBox="0 0 8 8">
-            <circle cx="4" cy="4" r="3.5" :fill="PIN_COLORS.dataPin" class="pin-fill" />
-          </svg>
-        </Handle>
       </div>
     </div>
 
@@ -124,16 +93,6 @@ function formatValue(assignment: VariableAssignment): string {
     <div class="node-section exec-section">
       <div class="exec-row">
         <span class="exec-label">{{ t('step.next') }}</span>
-        <Handle
-          type="source"
-          :position="Position.Right"
-          class="pin pin-exec pin-output pin-default"
-          id="output"
-        >
-          <svg class="pin-shape" width="10" height="10" viewBox="0 0 10 10">
-            <polygon points="0,0 10,5 0,10" :fill="PIN_COLORS.execDefault" class="pin-fill" />
-          </svg>
-        </Handle>
       </div>
     </div>
   </div>
@@ -309,70 +268,5 @@ function formatValue(assignment: VariableAssignment): string {
   font-size: 10px;
   color: var(--ordo-text-tertiary, #888);
   padding-right: 16px;
-}
-
-/* Pin styles - Blueprint style triangles and circles */
-.pin {
-  /* Reset Vue Flow handle defaults */
-  width: auto !important;
-  height: auto !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  background: transparent !important;
-  border: none !important;
-  border-radius: 0 !important;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: crosshair;
-}
-
-.pin-shape {
-  display: block;
-  pointer-events: none;
-}
-
-.pin-fill {
-  transition:
-    filter 0.15s ease,
-    fill 0.15s ease;
-}
-
-/* Hover effects - glow only, no size change */
-.pin:hover .pin-fill {
-  filter: drop-shadow(0 0 4px currentColor) brightness(1.2);
-}
-
-/* Input pin positioning (in header) */
-.node-header .pin-input {
-  position: absolute;
-  left: -10px;
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 5px;
-}
-
-/* Output pin positioning (in rows) */
-.pin-output {
-  position: absolute;
-  right: -5px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-/* Data pins in var rows */
-.var-row .pin-input {
-  position: absolute;
-  left: -4px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.var-row .pin-output {
-  position: absolute;
-  right: -4px;
-  top: 50%;
-  transform: translateY(-50%);
 }
 </style>

@@ -192,6 +192,7 @@ function moveBranch(index: number, direction: 'up' | 'down') {
             <div class="ordo-branch-actions">
               <button
                 class="ordo-btn-icon"
+                :title="t('condition.moveUp')"
                 :disabled="index === 0"
                 @click="moveBranch(index, 'up')"
               >
@@ -199,12 +200,17 @@ function moveBranch(index: number, direction: 'up' | 'down') {
               </button>
               <button
                 class="ordo-btn-icon"
+                :title="t('condition.moveDown')"
                 :disabled="index >= modelValue.branches.length - 1"
                 @click="moveBranch(index, 'down')"
               >
                 <OrdoIcon name="arrow-down" :size="12" />
               </button>
-              <button class="ordo-btn-icon danger" @click="removeBranch(index)">
+              <button
+                class="ordo-btn-icon danger"
+                :title="t('condition.remove')"
+                @click="removeBranch(index)"
+              >
                 <OrdoIcon name="delete" :size="12" />
               </button>
             </div>

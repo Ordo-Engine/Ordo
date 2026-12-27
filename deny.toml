@@ -18,11 +18,6 @@ unmaintained = "none"
 # Warn on crates that have been yanked
 yanked = "warn"
 
-# protobuf v2.28.0 vulnerability (RUSTSEC-2024-0437): crash via uncontrolled recursion.
-# Pulled in transitively by prometheus v0.13.4 which depends on protobuf v2.x.
-# The fix requires protobuf >=3.7.2 which is incompatible with prometheus 0.13.x.
-# Ordo is an internal service and does not parse untrusted protobuf input directly.
-#
 # The rustls-webpki advisories below are X.509 name-constraint / CRL handling
 # issues pulled in transitively via the reqwest + sqlx TLS stack (multiple
 # rustls-webpki versions coexist: 0.101/0.102/0.103). Ordo only makes TLS
@@ -35,10 +30,20 @@ yanked = "warn"
 #   RUSTSEC-2026-0099 — name constraints accepted for wildcard-asserting certs
 #   RUSTSEC-2026-0104 — reachable panic parsing a malformed CRL
 #
-# The two "unsound" advisories below are not reachable in Ordo's usage:
-#   RUSTSEC-2026-0002 — IterMut stacked-borrows unsoundness (no untrusted trigger path)
-#   RUSTSEC-2026-0097 — rand is unsound only with a custom logger calling rand::rng();
-#                       Ordo uses the default logger and does not hit this path.
+# rustls-webpki 0.102.8 (RUSTSEC-2026-0382): accepts certificate paths through
+# emSign intermediates whose private keys are public. The 0.103 copy is updated
+# past the fix; 0.102 has no fixed release and comes only from async-nats 0.38
+# (ordo-platform, and ordo-server's optional nats-sync). Using it takes a
+# network position between Ordo and its operator-configured NATS server, so it
+# is tracked for removal with the async-nats upgrade rather than blocking CI.
+#
+# curve25519-dalek 4.1.3 (RUSTSEC-2026-0620): wrong scalar multiplication in the
+# AVX-512 backend. In 4.0.0–4.1.3 that backend exists only in nightly builds;
+# Ordo builds on stable (rust-toolchain.toml), where it is not compiled in. The
+# fix is in 5.1.0, a major version up from the 4.x that ed25519-dalek 2 uses.
+#
+# rand (RUSTSEC-2026-0097) is unsound only with a custom logger that calls
+# rand::rng(); Ordo uses the default logger and does not hit this path.
 #
 # h2 0.3.x (RUSTSEC-2026-0258): unbounded empty DATA frames let an HTTP/2 peer
 # burn CPU. Pulled in via tonic 0.10 / hyper 0.14 (gRPC server, OTLP export);
@@ -46,12 +51,12 @@ yanked = "warn"
 # Ordo's gRPC listener serves trusted internal clients, so this is tracked for
 # removal with that migration rather than blocking CI.
 ignore = [
-    "RUSTSEC-2024-0437",
     "RUSTSEC-2026-0049",
     "RUSTSEC-2026-0098",
     "RUSTSEC-2026-0099",
     "RUSTSEC-2026-0104",
-    "RUSTSEC-2026-0002",
+    "RUSTSEC-2026-0382",
+    "RUSTSEC-2026-0620",
     "RUSTSEC-2026-0097",
     "RUSTSEC-2026-0258",
 ]

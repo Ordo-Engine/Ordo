@@ -1061,10 +1061,7 @@ async fn start_http_server(
             get(api::get_ruleset).delete(api::delete_ruleset),
         )
         // Version management
-        .route(
-            "/api/v1/rulesets/:name/versions",
-            get(api::list_versions),
-        )
+        .route("/api/v1/rulesets/:name/versions", get(api::list_versions))
         .route(
             "/api/v1/rulesets/:name/versions/:seq",
             get(api::get_version_snapshot),
@@ -1083,15 +1080,9 @@ async fn start_http_server(
         // Pipeline execution (rule composition)
         .route("/api/v1/execute-pipeline", post(api::execute_pipeline))
         // Data Filter API (partial evaluation → SQL/JSON predicate)
-        .route(
-            "/api/v1/rulesets/:name/filter",
-            post(api::compile_filter),
-        )
+        .route("/api/v1/rulesets/:name/filter", post(api::compile_filter))
         // Rule testing
-        .route(
-            "/api/v1/rulesets/:name/test",
-            post(api::test_ruleset),
-        )
+        .route("/api/v1/rulesets/:name/test", post(api::test_ruleset))
         // Expression evaluation (debug)
         .route("/api/v1/eval", post(api::eval_expression))
         // Audit configuration
@@ -1146,7 +1137,10 @@ async fn start_http_server(
                 "/systemone/rulesets/:ruleset/v1/systemone",
                 post(decide::systemone_for_ruleset),
             )
-            .route("/systemone/rulesets/:ruleset/v1/models", get(decide::models));
+            .route(
+                "/systemone/rulesets/:ruleset/v1/models",
+                get(decide::models),
+            );
     }
 
     // Register debug routes only in debug mode
@@ -1164,7 +1158,10 @@ async fn start_http_server(
                 post(debug::api::debug_execute_inline),
             )
             // Debug expression evaluation
-            .route("/api/v1/debug/eval", post(debug::api::debug_eval_expression))
+            .route(
+                "/api/v1/debug/eval",
+                post(debug::api::debug_eval_expression),
+            )
             // Debug session management
             .route(
                 "/api/v1/debug/sessions",

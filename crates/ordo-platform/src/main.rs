@@ -80,8 +80,14 @@ async fn main() -> anyhow::Result<()> {
         // GitHub OAuth callback (public — GitHub redirects here)
         .route("/api/v1/github/callback", get(github::github_callback))
         // Internal: called by ordo-server (token auth inside handler)
-        .route("/api/v1/internal/register", post(server_registry::register_server))
-        .route("/api/v1/internal/heartbeat", post(server_registry::server_heartbeat));
+        .route(
+            "/api/v1/internal/register",
+            post(server_registry::register_server),
+        )
+        .route(
+            "/api/v1/internal/heartbeat",
+            post(server_registry::server_heartbeat),
+        );
 
     // Routes that require authentication
     let protected_routes = Router::new()
@@ -96,14 +102,15 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/orgs", post(org::create_org).get(org::list_orgs))
         .route(
             "/api/v1/orgs/:id",
-            get(org::get_org).put(org::update_org).delete(org::delete_org),
+            get(org::get_org)
+                .put(org::update_org)
+                .delete(org::delete_org),
         )
         .route("/api/v1/orgs/:id/sub-orgs", get(org::list_sub_orgs))
         // Cross-org sub-org member management (auth based on parent org role)
         .route(
             "/api/v1/orgs/:parent_id/sub-orgs/:sub_id/members",
-            get(sub_org_member::list_sub_org_members)
-                .post(sub_org_member::add_sub_org_member),
+            get(sub_org_member::list_sub_org_members).post(sub_org_member::add_sub_org_member),
         )
         .route(
             "/api/v1/orgs/:parent_id/sub-orgs/:sub_id/members/:uid",
@@ -166,7 +173,8 @@ async fn main() -> anyhow::Result<()> {
         // Ruleset history (project-scoped)
         .route(
             "/api/v1/projects/:pid/rulesets/:name/history",
-            get(ruleset_history::list_ruleset_history).post(ruleset_history::append_ruleset_history),
+            get(ruleset_history::list_ruleset_history)
+                .post(ruleset_history::append_ruleset_history),
         )
         // Test cases (M1.2)
         .route(
@@ -199,9 +207,18 @@ async fn main() -> anyhow::Result<()> {
         )
         // Server registry
         .route("/api/v1/servers", get(server_registry::list_servers))
-        .route("/api/v1/servers/:id", get(server_registry::get_server).delete(server_registry::delete_server))
-        .route("/api/v1/servers/:id/metrics", get(server_registry::get_server_metrics))
-        .route("/api/v1/servers/:id/health", get(server_registry::get_server_health))
+        .route(
+            "/api/v1/servers/:id",
+            get(server_registry::get_server).delete(server_registry::delete_server),
+        )
+        .route(
+            "/api/v1/servers/:id/metrics",
+            get(server_registry::get_server_metrics),
+        )
+        .route(
+            "/api/v1/servers/:id/health",
+            get(server_registry::get_server_health),
+        )
         .route(
             "/api/v1/orgs/:oid/projects/:pid/server",
             axum::routing::put(server_registry::bind_project_server),
@@ -214,8 +231,7 @@ async fn main() -> anyhow::Result<()> {
         // Org connect tokens (engines register with one to scope to the org)
         .route(
             "/api/v1/orgs/:oid/connect-tokens",
-            get(server_registry::list_connect_tokens)
-                .post(server_registry::create_connect_token),
+            get(server_registry::list_connect_tokens).post(server_registry::create_connect_token),
         )
         .route(
             "/api/v1/orgs/:oid/connect-tokens/:id",
@@ -224,10 +240,19 @@ async fn main() -> anyhow::Result<()> {
         // GitHub OAuth (protected)
         .route("/api/v1/github/connect", get(github::get_connect_url))
         .route("/api/v1/github/status", get(github::get_status))
-        .route("/api/v1/github/disconnect", axum::routing::delete(github::disconnect))
+        .route(
+            "/api/v1/github/disconnect",
+            axum::routing::delete(github::disconnect),
+        )
         // GitHub Marketplace
-        .route("/api/v1/marketplace/search", get(github::search_marketplace))
-        .route("/api/v1/marketplace/repos/:owner/:repo", get(github::get_marketplace_item))
+        .route(
+            "/api/v1/marketplace/search",
+            get(github::search_marketplace),
+        )
+        .route(
+            "/api/v1/marketplace/repos/:owner/:repo",
+            get(github::get_marketplace_item),
+        )
         .route(
             "/api/v1/marketplace/install/:owner/:repo",
             post(github::install_marketplace_item),

@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
 
 // PostHog configuration
 const POSTHOG_KEY = 'phc_BCRuie4xhbSduEL471w7XvQyPcP14QBXPidqdHYf4VY'
 const POSTHOG_HOST = 'https://us.i.posthog.com'
+// Named events and the `window.ordoTrack` helpers the PostHog setup below uses.
+const TRACK_SCRIPT = readFileSync(new URL('./track.client.js', import.meta.url), 'utf8')
 
 // Support dual deployment:
 // - GitHub Pages: /Ordo/docs/
@@ -169,15 +172,34 @@ export default withMermaid(defineConfig({
     ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: `${BASE_PATH}favicon-32x32.png` }],
     ['link', { rel: 'icon', type: 'image/png', sizes: '16x16', href: `${BASE_PATH}favicon-16x16.png` }],
     ['link', { rel: 'apple-touch-icon', sizes: '180x180', href: `${BASE_PATH}apple-touch-icon.png` }],
-    // PostHog Analytics
+    // Analytics: named events first, then PostHog itself. PostHog is not loaded
+    // on localhost, so local work stays out of the data.
+    ['script', {}, TRACK_SCRIPT],
     ['script', {}, `
+      if (!/^(localhost|127\\.0\\.0\\.1)$/.test(location.hostname)) {
       !function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e},u.people.toString=function(){return u.toString(1)+".people (stub)"},o="init capture register register_once register_for_session unregister unregister_for_session getFeatureFlag getFeatureFlagPayload isFeatureEnabled reloadFeatureFlags updateEarlyAccessFeatureEnrollment getEarlyAccessFeatures on onFeatureFlags onSessionId getSurveys getActiveMatchingSurveys renderSurvey canRenderSurvey getNextSurveyStep identify setPersonProperties group resetGroups setPersonPropertiesForFlags resetPersonPropertiesForFlags setGroupPropertiesForFlags resetGroupPropertiesForFlags reset get_distinct_id getGroups get_session_id get_session_replay_url alias set_config startSessionRecording stopSessionRecording sessionRecordingStarted captureException loadToolbar get_property getSessionProperty createPersonProfile opt_in_capturing opt_out_capturing has_opted_in_capturing has_opted_out_capturing clear_opt_in_out_capturing debug".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
       posthog.init('${POSTHOG_KEY}', {
         api_host: '${POSTHOG_HOST}',
         person_profiles: 'identified_only',
-        capture_pageview: true,
-        capture_pageleave: true
+        // The docs are a single-page app: 'history_change' records a page view
+        // on every page opened, where true recorded only the first one.
+        capture_pageview: 'history_change',
+        capture_pageleave: true,
+        // Label each event with the language and product area of its page.
+        before_send: function (event) {
+          if (!event || !event.properties) return event;
+          var path = event.properties.$pathname || location.pathname;
+          var lang = ordoTrack.langOf(path);
+          var topic = ordoTrack.topicOf(path);
+          if (lang) event.properties.site_lang = lang;
+          if (topic) event.properties.topic = topic;
+          return event;
+        }
       });
+      // So the website, docs and playground can be told apart inside the one
+      // PostHog project they share.
+      posthog.register({ site: 'docs' });
+      }
     `],
   ],
 

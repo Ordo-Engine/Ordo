@@ -39,25 +39,6 @@ impl std::str::FromStr for DeploymentStatus {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dispatched_status_roundtrips() {
-        assert_eq!(DeploymentStatus::Dispatched.to_string(), "dispatched");
-        assert_eq!(
-            "dispatched".parse::<DeploymentStatus>().unwrap(),
-            DeploymentStatus::Dispatched
-        );
-        // serde uses lowercase rename, matching Display/FromStr.
-        let json = serde_json::to_string(&DeploymentStatus::Dispatched).unwrap();
-        assert_eq!(json, "\"dispatched\"");
-        let back: DeploymentStatus = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, DeploymentStatus::Dispatched);
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RulesetDeployment {
     pub id: String,
@@ -83,4 +64,23 @@ pub struct PublishRequest {
 pub struct RedeployRequest {
     pub environment_id: String,
     pub release_note: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatched_status_roundtrips() {
+        assert_eq!(DeploymentStatus::Dispatched.to_string(), "dispatched");
+        assert_eq!(
+            "dispatched".parse::<DeploymentStatus>().unwrap(),
+            DeploymentStatus::Dispatched
+        );
+        // serde uses lowercase rename, matching Display/FromStr.
+        let json = serde_json::to_string(&DeploymentStatus::Dispatched).unwrap();
+        assert_eq!(json, "\"dispatched\"");
+        let back: DeploymentStatus = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, DeploymentStatus::Dispatched);
+    }
 }

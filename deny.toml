@@ -42,6 +42,9 @@ yanked = "warn"
 # Ordo builds on stable (rust-toolchain.toml), where it is not compiled in. The
 # fix is in 5.1.0, a major version up from the 4.x that ed25519-dalek 2 uses.
 #
+# rand (RUSTSEC-2026-0097) is unsound only with a custom logger that calls
+# rand::rng(); Ordo uses the default logger and does not hit this path.
+#
 # h2 0.3.x (RUSTSEC-2026-0258): unbounded empty DATA frames let an HTTP/2 peer
 # burn CPU. Pulled in via tonic 0.10 / hyper 0.14 (gRPC server, OTLP export);
 # the fix is only in h2 0.4.16+, which needs the tonic/hyper 1.x migration.
@@ -54,6 +57,7 @@ ignore = [
     "RUSTSEC-2026-0104",
     "RUSTSEC-2026-0382",
     "RUSTSEC-2026-0620",
+    "RUSTSEC-2026-0097",
     "RUSTSEC-2026-0258",
 ]
 

@@ -18,7 +18,13 @@ import {
   vertical,
   reverse,
   socketOffsets,
+  bypassTracks,
+  type Box,
 } from '../../../packages/vue/src/components/flow/utils/direction';
+import {
+  countCrossings,
+  untangledTracks,
+} from '../../../packages/vue/src/components/flow/utils/untangle';
 import { makeRefund, makeExamples, copy, quickField } from './scenarios';
 import { ruleSignature, useWorkbench } from './composables/useWorkbench';
 import { outline, newStep, moveToGroup, removeStep } from './ruleOutline';
@@ -209,4 +215,64 @@ it('reads each branch with its own target and keeps groups consistent when editi
   expect(rs.steps.length).toBe(7);
   const detached = removeStep(rs, 'window');
   expect((detached.steps[0] as ReturnType<typeof Step.decision>).defaultNextStepId).toBe('');
+});
+
+describe('links that skip cards', () => {
+  // A column of four cards above three results, sized as they are on screen.
+  const cards: [string, number, number, number, number][] = [
+    ['amount', 322.5, 106, 240, 100],
+    ['score', 345.5, 318, 194, 100],
+    ['device', 329, 612, 227, 76],
+    ['verify', 352.5, 800, 180, 161],
+    ['pass', 136, 1180, 160, 147],
+    ['pending', 360, 1155, 165, 172],
+    ['block', 589, 1180, 160, 147],
+  ];
+  const links: Record<string, Record<string, string>> = {
+    amount: { very_high: 'block', high: 'score', default: 'device' },
+    score: { high: 'block', medium: 'verify', default: 'device' },
+    device: { new: 'verify', default: 'pass' },
+    verify: { output: 'pending' },
+  };
+  function graph(direction: LayoutDirection, stepped: boolean) {
+    const boxes = new Map<string, Box>(
+      cards.map(([id, across, along, width, height]) => {
+        const y = reverse(direction) ? 1400 - along - height : along;
+        return [id, { x: across, y, width, height }];
+      })
+    );
+    const targets = new Map(
+      Object.entries(links).map(([id, ports]) => [id, new Map(Object.entries(ports))])
+    );
+    const incoming = new Map<string, string[]>();
+    for (const [source, ports] of targets) {
+      for (const target of ports.values()) {
+        incoming.set(target, [...(incoming.get(target) ?? []), source]);
+      }
+    }
+    return { boxes, targets, incoming, direction, stepped };
+  }
+
+  it.each([
+    ['TB', false],
+    ['TB', true],
+    ['BT', false],
+    ['BT', true],
+  ] as [LayoutDirection, boolean][])('do not cross going %s, stepped %s', (direction, stepped) => {
+    const flow = graph(direction, stepped);
+    const plain = bypassTracks(flow.boxes, flow.targets, direction);
+    expect(countCrossings(flow, plain)).toBeGreaterThan(0);
+    expect(countCrossings(flow, untangledTracks(flow).tracks)).toBe(0);
+  });
+
+  it('keep their sides while a card is dragged', () => {
+    const flow = graph('TB', false);
+    const { tracks, picks } = untangledTracks(flow);
+    expect(untangledTracks(flow, picks).tracks).toEqual(tracks);
+
+    flow.boxes.set('device', { ...flow.boxes.get('device')!, x: 349 });
+    const moved = untangledTracks(flow, picks).tracks;
+    const side = (lanes: typeof tracks) => Math.sign(lanes.get('score')!.get('medium')! - 442.5);
+    expect(side(moved)).toBe(side(tracks));
+  });
 });

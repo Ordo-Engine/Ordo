@@ -65,7 +65,9 @@ export function project(box: Box, end: number, direction: LayoutDirection): Box 
 export function bypassTracks(
   boxes: Map<string, Box>,
   targets: Map<string, Map<string, string>>,
-  direction: LayoutDirection
+  direction: LayoutDirection,
+  /** Filled with both sides every link here could take, whether it got a lane or not. */
+  choices: { source: string; port: string; sides: number[] }[] = []
 ) {
   const tracks = new Map<string, Map<string, number>>();
   const placed: { from: number; to: number; track: number }[] = [];
@@ -93,7 +95,11 @@ export function bypassTracks(
       const finish = layout.get(target);
       if (!finish) continue;
       const shift = finish.centre - start.centre;
-      if (Math.abs(shift) > Math.max(finish.across, start.across)) continue;
+      if (Math.abs(shift) > Math.max(finish.across, start.across)) {
+        // Free to turn onto the target's own track right away.
+        choices.push({ source, port, sides: [finish.centre] });
+        continue;
+      }
       const from = start.end,
         to = finish.begin;
       const middle = [...layout.values()].filter((b) => b.begin > from && b.end < to);
@@ -107,6 +113,7 @@ export function bypassTracks(
         continue;
       const before = Math.min(...middle.map((b) => b.cross)) - 66;
       const after = Math.max(...middle.map((b) => b.cross + b.across)) + 66;
+      choices.push({ source, port, sides: [before, after] });
       const occupied = (track: number) =>
         placed.some((r) => r.to > from && r.from < to && Math.abs(track - r.track) < 68);
       const lower = shift < -12 || occupied(before);

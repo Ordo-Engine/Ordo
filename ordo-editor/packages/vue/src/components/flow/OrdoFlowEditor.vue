@@ -14,7 +14,8 @@ import {
   provide,
   nextTick,
 } from 'vue';
-import { geometryKey, bypassTracks, type Box } from './utils/direction';
+import { geometryKey, type Box } from './utils/direction';
+import { untangledTracks, type Picks } from './utils/untangle';
 import { VueFlow, useVueFlow } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import { Controls } from '@vue-flow/controls';
@@ -253,7 +254,23 @@ const incoming = computed(() => {
   }
   return map;
 });
-const bypass = computed(() => bypassTracks(boxes.value, targets.value, layoutDirection.value));
+// While a card is dragged its links keep the sides they have.
+const dragging = ref(false);
+let picks: Picks | undefined;
+const bypass = computed(() => {
+  const result = untangledTracks(
+    {
+      boxes: boxes.value,
+      targets: targets.value,
+      incoming: incoming.value,
+      direction: layoutDirection.value,
+      stepped: edgeStyle.value === 'step',
+    },
+    dragging.value ? picks : undefined
+  );
+  picks = result.picks;
+  return result.tracks;
+});
 provide(geometryKey, { direction: layoutDirection, boxes, targets, incoming, bypass });
 
 // Wait for the rendered handles, not a fixed timeout. A late fit from the
@@ -1155,6 +1172,7 @@ function onEdgeUpdateHandler(oldEdge: any, newConnection: any) {
 
 // When starting to drag a group, record its position and child nodes
 onNodeDragStart(({ node }) => {
+  dragging.value = true;
   if (node.type !== 'group') {
     groupDragState.value = null;
     return;
@@ -1202,6 +1220,7 @@ onNodeDrag(({ node }) => {
 
 // Handle node drag stop - check if node was dropped into a group
 onNodeDragStop(({ node }) => {
+  dragging.value = false;
   // Clear group drag state
   if (node.type === 'group') {
     groupDragState.value = null;

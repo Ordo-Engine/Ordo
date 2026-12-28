@@ -163,6 +163,14 @@ async function request<T>(
   return resp.json();
 }
 
+/** What this person may not see is null. Every other failure stays one. */
+export function unlessForbidden<T>(loading: Promise<T>): Promise<T | null> {
+  return loading.catch((error: PlatformApiError) => {
+    if (error.status === 403) return null;
+    throw error;
+  });
+}
+
 async function requestText(
   path: string,
   options: RequestInit & { token?: string } = {}

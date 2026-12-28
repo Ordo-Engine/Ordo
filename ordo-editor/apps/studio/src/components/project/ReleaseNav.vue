@@ -46,6 +46,7 @@ const tabs = computed(() => [
       :to="tab.to"
       class="release-nav__link"
       :class="{ 'is-active': tab.active }"
+      :aria-current="tab.active ? 'page' : undefined"
     >
       {{ tab.label }}
     </RouterLink>
@@ -54,33 +55,29 @@ const tabs = computed(() => [
 
 <style scoped>
 .release-nav {
+  margin-bottom: 16px;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 20px;
-  padding-bottom: 12px;
+  gap: 20px;
   border-bottom: 1px solid var(--ordo-border-color);
+  overflow-x: auto;
 }
 
 .release-nav__link {
-  padding: 8px 12px;
-  border-radius: var(--ordo-radius-xl);
+  padding: 6px 0 8px;
+  border-bottom: 2px solid transparent;
   font-size: 13px;
   color: var(--ordo-text-secondary);
   text-decoration: none;
-  transition:
-    background 0.2s ease,
-    color 0.2s ease;
+  white-space: nowrap;
 }
 
 .release-nav__link:hover {
-  background: var(--ordo-hover-bg);
   color: var(--ordo-text-primary);
 }
 
 .release-nav__link.is-active {
-  background: var(--ordo-bg-pressed);
-  color: var(--ordo-text-primary);
+  border-bottom-color: var(--ordo-accent);
+  color: var(--ordo-accent);
   font-weight: 600;
 }
 </style>

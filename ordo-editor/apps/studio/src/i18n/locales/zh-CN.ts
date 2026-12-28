@@ -62,6 +62,7 @@ export default {
     feature3: '多环境部署与一键回滚',
     emailLabel: '邮箱',
     passwordLabel: '密码',
+    showPassword: '显示密码',
     passwordPlaceholder: '输入密码',
     displayNameLabel: '昵称',
     displayNamePlaceholder: '你的名字',
@@ -90,6 +91,7 @@ export default {
   },
   connection: {
     unreachable: '连不上服务器',
+    badAnswer: '服务器返回的内容不正常',
     retry: '重试',
     editsKept: '未保存的修改还在',
   },

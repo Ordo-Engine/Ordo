@@ -62,6 +62,7 @@ export default {
     feature3: '多環境部署與一鍵回退',
     emailLabel: '電子郵件',
     passwordLabel: '密碼',
+    showPassword: '顯示密碼',
     passwordPlaceholder: '輸入密碼',
     displayNameLabel: '暱稱',
     displayNamePlaceholder: '你的名字',
@@ -90,6 +91,7 @@ export default {
   },
   connection: {
     unreachable: '連不上伺服器',
+    badAnswer: '伺服器回傳的內容不正常',
     retry: '重試',
     editsKept: '未儲存的修改還在',
   },

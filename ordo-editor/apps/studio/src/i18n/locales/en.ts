@@ -63,6 +63,7 @@ export default {
     feature3: 'Multi-environment deployment with instant rollback',
     emailLabel: 'Email',
     passwordLabel: 'Password',
+    showPassword: 'Show password',
     passwordPlaceholder: 'Enter password',
     displayNameLabel: 'Display Name',
     displayNamePlaceholder: 'Your name',
@@ -92,6 +93,7 @@ export default {
   },
   connection: {
     unreachable: "Can't reach the server",
+    badAnswer: 'The server sent an unexpected answer',
     retry: 'Retry',
     editsKept: 'Your unsaved changes are still here',
   },

@@ -138,6 +138,12 @@
   vertical-align: middle;
 }
 
+/* TDesign shows no keyboard focus on buttons */
+.t-button:focus-visible {
+  outline: 2px solid var(--ordo-accent);
+  outline-offset: 2px;
+}
+
 /* Cards stand out by their edge, like every other panel */
 .t-card {
   border: 1px solid var(--ordo-border-color);

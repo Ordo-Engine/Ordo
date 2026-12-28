@@ -363,7 +363,7 @@ watch(boundServer, (s) => {
 
 .card {
   background: var(--ordo-bg-panel);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
 }
 
 .card-title {
@@ -412,7 +412,7 @@ watch(boundServer, (s) => {
   padding: 4px 10px;
   border-radius: 6px;
   background: var(--ordo-bg-secondary);
-  font-family: var(--ordo-font-mono, 'JetBrains Mono', monospace);
+  font-family: var(--ordo-font-mono);
   font-size: 13px;
   color: var(--ordo-text-primary);
   word-break: break-all;
@@ -430,7 +430,7 @@ watch(boundServer, (s) => {
 }
 
 .input-area :deep(textarea) {
-  font-family: var(--ordo-font-mono, 'JetBrains Mono', monospace);
+  font-family: var(--ordo-font-mono);
   font-size: 13px;
 }
 
@@ -463,9 +463,9 @@ watch(boundServer, (s) => {
   margin: 0;
   padding: 16px;
   padding-right: 72px;
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-secondary);
-  font-family: var(--ordo-font-mono, 'JetBrains Mono', monospace);
+  font-family: var(--ordo-font-mono);
   font-size: 12.5px;
   line-height: 1.6;
   color: var(--ordo-text-primary);

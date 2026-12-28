@@ -176,7 +176,7 @@ const dataTypeLabels = computed<Record<FactDataType, string>>(() => ({
 
         <!-- New concept placeholder -->
         <div v-if="isNew" class="concept-item is-active">
-          <div class="concept-item__name" style="opacity: 0.5">
+          <div class="concept-item__name" style="font-style: italic">
             {{ t('concepts.newPlaceholder') }}
           </div>
         </div>
@@ -206,7 +206,7 @@ const dataTypeLabels = computed<Record<FactDataType, string>>(() => ({
               v-model="form.expression"
               :rows="4"
               :placeholder="t('concepts.exprPlaceholder')"
-              style="font-family: 'JetBrains Mono', monospace; font-size: 12px"
+              style="font-family: var(--ordo-font-mono); font-size: 12px"
             />
           </t-form-item>
           <t-form-item :label="t('concepts.depsLabel')">
@@ -310,7 +310,7 @@ const dataTypeLabels = computed<Record<FactDataType, string>>(() => ({
 
 .concept-item__name {
   font-size: 13px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-primary);
   margin-bottom: 4px;
 }
@@ -346,11 +346,12 @@ const dataTypeLabels = computed<Record<FactDataType, string>>(() => ({
   display: flex;
 }
 .concept-item__del:hover {
-  background: rgba(255, 80, 80, 0.15);
-  color: #e34d59;
+  background: var(--ordo-error-bg);
+  color: var(--ordo-error);
 }
 
 .concept-editor {
+  background: var(--ordo-bg-panel);
   flex: 1;
   overflow-y: auto;
   padding: 16px;

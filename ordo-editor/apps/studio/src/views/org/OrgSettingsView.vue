@@ -668,7 +668,7 @@ function handleDelete() {
 }
 
 .info-code {
-  font-family: var(--td-font-family-code, monospace);
+  font-family: var(--ordo-font-mono);
   font-size: 13px;
   color: var(--ordo-text-primary);
   background: var(--ordo-bg-subtle, #f3f4f6);
@@ -804,7 +804,7 @@ function handleDelete() {
 .org-mini-icon {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-accent-bg);
   color: var(--ordo-accent);
   font-size: 13px;
@@ -816,8 +816,8 @@ function handleDelete() {
 }
 
 .org-mini-icon--sub {
-  background: #f0fdf4;
-  color: #16a34a;
+  background: var(--ordo-success-bg);
+  color: var(--ordo-success);
 }
 
 .suborg-meta-sep {

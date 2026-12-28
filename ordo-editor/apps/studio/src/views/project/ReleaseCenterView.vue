@@ -211,6 +211,9 @@ onMounted(async () => {
             :percentage="
               Math.round((currentExecution.current_batch / currentExecution.total_batches) * 100)
             "
+            :status="
+              executionStatusTheme(currentExecution.status) === 'danger' ? 'error' : undefined
+            "
           />
           <div class="instance-summary">
             <div class="instance-pill success">
@@ -420,19 +423,19 @@ onMounted(async () => {
 .instance-pill {
   min-width: 110px;
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: var(--ordo-radius-xl);
   display: grid;
   gap: 3px;
 }
 
 .instance-pill.success {
-  background: rgba(0, 168, 112, 0.08);
+  background: var(--ordo-success-bg);
 }
 .instance-pill.warning {
-  background: rgba(237, 108, 2, 0.08);
+  background: var(--ordo-warning-bg);
 }
 .instance-pill.danger {
-  background: rgba(214, 48, 49, 0.08);
+  background: var(--ordo-error-bg);
 }
 
 .instance-pill strong {
@@ -456,7 +459,7 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   cursor: pointer;
   transition: background 0.15s;
 }
@@ -498,9 +501,9 @@ onMounted(async () => {
 
 .failure-analysis {
   padding: 12px 16px;
-  border-radius: 8px;
-  background: color-mix(in srgb, #ff4d4f 6%, var(--ordo-bg-card));
-  border: 1px solid color-mix(in srgb, #ff4d4f 25%, transparent);
+  border-radius: var(--ordo-radius-xl);
+  background: color-mix(in srgb, var(--ordo-error) 6%, var(--ordo-bg-card));
+  border: 1px solid color-mix(in srgb, var(--ordo-error) 25%, transparent);
   margin-bottom: 12px;
   display: flex;
   flex-direction: column;
@@ -513,7 +516,7 @@ onMounted(async () => {
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: #ff4d4f;
+  color: var(--ordo-error);
 }
 
 .failure-item {
@@ -557,7 +560,7 @@ onMounted(async () => {
   gap: 12px;
   padding: 4px 0;
   font-size: 12px;
-  font-family: monospace;
+  font-family: var(--ordo-font-mono);
   border-bottom: 1px solid var(--ordo-border);
 }
 

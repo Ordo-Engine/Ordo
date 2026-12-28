@@ -1,6 +1,6 @@
 /**
- * Ordo design tokens — same palette as packages/vue/src/styles/theme.css
- * Duplicated here so the Studio app can use them independently.
+ * Studio theme: every colour, font and radius on every page comes from here.
+ * Text colours meet WCAG AA on each background below, in light and dark.
  */
 
 :root,
@@ -21,10 +21,10 @@
   --ordo-accent-bg: #e6f1fc;
   --ordo-accent-alpha: rgba(0, 102, 184, 0.1);
 
-  --ordo-success: #388a34;
-  --ordo-warning: #b76e00;
-  --ordo-error: #e51400;
-  --ordo-info: #0066b8;
+  --ordo-success: #1f5c1d;
+  --ordo-warning: #794700;
+  --ordo-error: #c01a0b;
+  --ordo-info: #004f90;
 
   --ordo-bg-app: #f5f5f5;
   --ordo-bg-panel: #ffffff;
@@ -35,42 +35,49 @@
   --ordo-bg-selected: #e8f4fd;
   --ordo-bg-sidebar: #1e2025;
   --ordo-hover-bg: rgba(0, 0, 0, 0.05);
-  --ordo-active-bg: rgba(0, 102, 184, 0.08);
+  --ordo-active-bg: var(--ordo-bg-pressed);
 
-  --ordo-border-color: #e1e4e8;
-  --ordo-border-light: #eff1f3;
+  --ordo-border-color: #dcdfe3;
+  --ordo-border-light: #e9ebee;
   --ordo-border-focus: #0066b8;
 
   --ordo-text-primary: #24292e;
   --ordo-text-secondary: #586069;
-  --ordo-text-tertiary: #6a737d;
+  --ordo-text-tertiary: #5d666f;
   --ordo-text-inverse: #ffffff;
   --ordo-text-on-sidebar: #cccccc;
 
-  --ordo-font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
-  --ordo-font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  --ordo-font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'PingFang TC',
+    'Microsoft YaHei', sans-serif;
+  --ordo-font-mono: 'SFMono-Regular', Menlo, Consolas, 'PingFang SC', 'PingFang TC', monospace;
 
   --ordo-radius-sm: 2px;
   --ordo-radius-md: 4px;
-  --ordo-radius-lg: 6px;
-  --ordo-radius-xl: 8px;
+  --ordo-radius-lg: 4px;
+  --ordo-radius-xl: 6px;
 
   --ordo-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
   --ordo-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.12);
   --ordo-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.16);
 
   /* Sidebar specific */
-  --studio-sidebar-width: 220px;
-  --studio-header-height: 48px;
-  --studio-statusbar-height: 22px;
   --ordo-sidebar-bg: #f2f0ea;
   --ordo-sidebar-border: #e4e1d9;
-  --ordo-sidebar-org-bg: #faf8f3;
-  --ordo-sidebar-org-border: #e7e3d8;
-  --ordo-sidebar-footer-border: #e4e1d9;
-  --ordo-sidebar-hover-bg: rgba(0, 0, 0, 0.06);
 
   /* ── Aliases for packages/vue component variables ── */
+  --ordo-bg-main: var(--ordo-bg-app);
+  --ordo-bg-code: var(--ordo-bg-secondary);
+  --ordo-bg-deep: var(--ordo-bg-secondary);
+  --ordo-bg-subtle: var(--ordo-bg-secondary);
+  --ordo-border: var(--ordo-border-color);
+  --ordo-blue-100: var(--ordo-accent-bg);
+  --ordo-blue-700: var(--ordo-accent);
+  --ordo-green-100: var(--ordo-success-bg);
+  --ordo-green-700: var(--ordo-success);
+  --ordo-orange-100: var(--ordo-warning-bg);
+  --ordo-orange-700: var(--ordo-warning);
+  --ordo-purple-100: color-mix(in srgb, var(--ordo-accent-secondary) 12%, var(--ordo-bg-panel));
+  --ordo-purple-700: var(--ordo-accent-secondary);
   --ordo-bg-card: #ffffff;
   --ordo-bg-secondary: #f5f5f5;
   --ordo-bg-tertiary: #eeeeee;
@@ -100,9 +107,9 @@
 
   --ordo-transition-base: all 0.15s ease;
 
-  --ordo-error-alpha: rgba(229, 20, 0, 0.15);
-  --ordo-error-bg: rgba(229, 20, 0, 0.08);
-  --ordo-success-bg: rgba(56, 138, 52, 0.08);
+  --ordo-error-alpha: rgba(192, 26, 11, 0.15);
+  --ordo-error-bg: #fbeceb;
+  --ordo-success-bg: #eaf3ea;
   --ordo-accent-secondary: #7c5ac2;
 
   --ordo-node-decision: var(--ordo-warning);
@@ -111,9 +118,19 @@
   --ordo-node-sub-rule: #5b708a;
 
   --ordo-keyword: var(--ordo-accent);
-  --ordo-variable: #d4860e;
+  --ordo-variable: #8a5200;
 
   --ordo-z-dropdown: 1000;
+
+  /* ── Zones: warm top bar, grey side lists and canvas, white work surface ── */
+  --ordo-bg-topbar: var(--ordo-sidebar-bg);
+  --ordo-topbar-border: #dad6cb;
+  --ordo-bg-avatar: #dedacf;
+  --ordo-bg-toolbar: #fafafa;
+  --ordo-bg-pressed: #e4e6e9;
+  --ordo-bg-row-open: #f0f1f3;
+  --ordo-control-border: #bfc4ca;
+  --ordo-warning-bg: #f8f0e3;
 }
 
 [data-theme='dark'],
@@ -123,21 +140,21 @@
   --ordo-gray-200: #2d2d2d;
   --ordo-gray-300: #333333;
   --ordo-gray-400: #3e3e42;
-  --ordo-gray-500: #505050;
-  --ordo-gray-600: #858585;
+  --ordo-gray-500: #6b6f76;
+  --ordo-gray-600: #a3a8b0;
   --ordo-gray-700: #bbbbbb;
   --ordo-gray-800: #cccccc;
   --ordo-gray-900: #ffffff;
 
-  --ordo-accent: #3794ff;
-  --ordo-accent-hover: #1f8ad2;
-  --ordo-accent-bg: rgba(55, 148, 255, 0.15);
-  --ordo-accent-alpha: rgba(55, 148, 255, 0.2);
+  --ordo-accent: #7cbaff;
+  --ordo-accent-hover: #62adff;
+  --ordo-accent-bg: rgba(124, 186, 255, 0.12);
+  --ordo-accent-alpha: rgba(124, 186, 255, 0.2);
 
   --ordo-success: #89d185;
-  --ordo-warning: #cca700;
+  --ordo-warning: #dcb62a;
   --ordo-error: #f48771;
-  --ordo-info: #3794ff;
+  --ordo-info: #7cbaff;
 
   --ordo-bg-app: #1e1e1e;
   --ordo-bg-panel: #252526;
@@ -148,15 +165,15 @@
   --ordo-bg-selected: #37373d;
   --ordo-bg-sidebar: #1a1a1e;
   --ordo-hover-bg: rgba(255, 255, 255, 0.06);
-  --ordo-active-bg: rgba(55, 148, 255, 0.12);
+  --ordo-active-bg: var(--ordo-bg-pressed);
 
-  --ordo-border-color: #454545;
-  --ordo-border-light: #2d2d2d;
-  --ordo-border-focus: #007fd4;
+  --ordo-border-color: #434549;
+  --ordo-border-light: #333539;
+  --ordo-border-focus: #7cbaff;
 
   --ordo-text-primary: #cccccc;
-  --ordo-text-secondary: #858585;
-  --ordo-text-tertiary: #606060;
+  --ordo-text-secondary: #b0b5bc;
+  --ordo-text-tertiary: #a3a8b0;
   --ordo-text-inverse: #1e1e1e;
   --ordo-text-on-sidebar: #cccccc;
 
@@ -173,7 +190,7 @@
   --ordo-bg-hover: rgba(255, 255, 255, 0.06);
   --ordo-bg-disabled: #2d2d2d;
 
-  --ordo-primary-50: rgba(55, 148, 255, 0.12);
+  --ordo-primary-50: var(--ordo-accent-bg);
   --ordo-primary-400: #5ba8ff;
   --ordo-primary-500: #4b9eff;
   --ordo-primary-600: var(--ordo-accent);
@@ -209,10 +226,15 @@
 
   --ordo-z-dropdown: 1000;
 
-  --ordo-sidebar-bg: #1a1a1e;
-  --ordo-sidebar-border: #2d2d30;
-  --ordo-sidebar-org-bg: #252526;
-  --ordo-sidebar-org-border: #3a3a3a;
-  --ordo-sidebar-footer-border: #2d2d30;
-  --ordo-sidebar-hover-bg: rgba(255, 255, 255, 0.07);
+  --ordo-sidebar-bg: #2b2a28;
+  --ordo-sidebar-border: #3d3b38;
+
+  --ordo-bg-topbar: var(--ordo-sidebar-bg);
+  --ordo-topbar-border: #3d3b38;
+  --ordo-bg-avatar: #45423d;
+  --ordo-bg-toolbar: #2a2b2d;
+  --ordo-bg-pressed: #34373b;
+  --ordo-bg-row-open: #303236;
+  --ordo-control-border: #5a5d63;
+  --ordo-warning-bg: rgba(220, 182, 42, 0.1);
 }

@@ -24,6 +24,8 @@ export const usePreferencesStore = defineStore('preferences', () => {
     document.documentElement.setAttribute('data-theme', effectiveTheme);
     // TDesign Vue Next 1.x activates dark mode via `theme-mode` attribute on <html>
     document.documentElement.setAttribute('theme-mode', effectiveTheme);
+    // Scrollbars, native selects and the page behind the app
+    document.documentElement.style.colorScheme = effectiveTheme;
   }
 
   // Re-apply when OS dark/light preference changes (only relevant for 'system' mode)

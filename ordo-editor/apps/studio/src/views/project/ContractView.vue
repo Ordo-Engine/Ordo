@@ -1199,7 +1199,11 @@ function summaryRowForRuleset() {
                 <t-tag
                   size="small"
                   :theme="
-                    validationIssues.some((item) => item.level === 'error') ? 'danger' : 'success'
+                    validationIssues.some((item) => item.level === 'error')
+                      ? 'danger'
+                      : validationIssues.length
+                        ? 'warning'
+                        : 'success'
                   "
                   variant="light"
                 >

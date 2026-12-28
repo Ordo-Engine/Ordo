@@ -323,7 +323,7 @@ function formatDate(dateStr: string) {
 .ruleset-item__name {
   flex: 1;
   font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -333,10 +333,11 @@ function formatDate(dateStr: string) {
 .ruleset-item__version {
   font-size: 10px;
   color: var(--ordo-text-tertiary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
 }
 
 .version-timeline {
+  background: var(--ordo-bg-panel);
   flex: 1;
   border: 1px solid var(--ordo-border-color);
   border-radius: var(--ordo-radius-md);
@@ -352,7 +353,7 @@ function formatDate(dateStr: string) {
 }
 
 .version-timeline__name {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 14px;
   font-weight: 600;
   color: var(--ordo-text-primary);
@@ -382,7 +383,7 @@ function formatDate(dateStr: string) {
 .version-entry__seq {
   width: 36px;
   font-size: 11px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-tertiary);
   text-align: right;
 }
@@ -393,7 +394,7 @@ function formatDate(dateStr: string) {
 
 .version-entry__version {
   font-size: 13px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-primary);
 }
 

@@ -76,7 +76,7 @@ async function refreshRequests() {
 function tagTheme(status: string) {
   if (status === 'approved' || status === 'completed') return 'success';
   if (status === 'pending_approval' || status === 'executing') return 'warning';
-  if (status === 'rejected') return 'danger';
+  if (status === 'rejected' || status === 'failed' || status === 'rollback_failed') return 'danger';
   return 'default';
 }
 
@@ -354,7 +354,7 @@ function openRequestDetail(request: ReleaseRequest) {
 }
 
 .request-card:hover {
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--ordo-shadow-sm);
 }
 
 .req-row {
@@ -413,7 +413,7 @@ function openRequestDetail(request: ReleaseRequest) {
 .review-context {
   margin-top: 8px;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-hover-bg);
   display: grid;
   gap: 8px;

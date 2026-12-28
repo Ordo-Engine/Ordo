@@ -3,13 +3,14 @@
  * All endpoints are project-scoped: /api/v1/projects/:pid/...
  */
 
+import { send } from './connection';
 import type { ConceptDefinition, DecisionContract, FactDefinition } from './types';
 
 const BASE = '/api/v1';
 
 async function request<T>(path: string, options: RequestInit & { token: string }): Promise<T> {
   const { token, ...init } = options;
-  const resp = await fetch(`${BASE}/${path}`, {
+  const resp = await send(`${BASE}/${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',

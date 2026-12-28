@@ -367,8 +367,8 @@ async function selectAndGo(orgId: string) {
 }
 
 .org-card__icon--sub {
-  background: #f0fdf4;
-  color: #16a34a;
+  background: var(--ordo-success-bg);
+  color: var(--ordo-success);
   width: 34px;
   height: 34px;
   font-size: 13px;

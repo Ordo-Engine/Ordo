@@ -644,7 +644,7 @@ function cancel() {
   display: grid;
   gap: 10px;
   border: 1px solid var(--ordo-border-color);
-  border-radius: 18px;
+  border-radius: var(--ordo-radius-xl);
   padding: 16px;
   background: var(--ordo-bg-panel);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -714,7 +714,7 @@ function cancel() {
 .server-picker__empty {
   padding: 18px;
   border: 1px dashed var(--ordo-border-color);
-  border-radius: 12px;
+  border-radius: var(--ordo-radius-xl);
   color: var(--ordo-text-tertiary);
   font-size: 13px;
 }
@@ -723,7 +723,7 @@ function cancel() {
   max-height: 420px;
   overflow-y: auto;
   border: 1px solid var(--ordo-border-color);
-  border-radius: 14px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-panel);
 }
 
@@ -813,7 +813,7 @@ function cancel() {
   margin-top: -4px;
   margin-bottom: 12px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--td-warning-color-1);
   color: var(--td-warning-color-8);
   font-size: 12px;

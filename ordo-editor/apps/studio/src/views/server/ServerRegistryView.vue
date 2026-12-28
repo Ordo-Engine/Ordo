@@ -785,7 +785,7 @@ onBeforeUnmount(stopConnectPoll);
 .registry-panel {
   background: var(--ordo-bg-panel);
   border: 1px solid var(--ordo-border-color);
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   padding: 16px;
   overflow: hidden;
 }
@@ -830,7 +830,7 @@ onBeforeUnmount(stopConnectPoll);
   gap: 12px;
   padding: 10px 14px;
   border: 1px solid var(--ordo-border-color);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
 }
 
 .token-main {
@@ -866,7 +866,7 @@ onBeforeUnmount(stopConnectPoll);
   border-radius: 6px;
   background: var(--ordo-bg-app);
   border: 1px solid var(--ordo-border-color);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 12.5px;
   color: var(--ordo-text-primary);
   word-break: break-all;
@@ -935,7 +935,7 @@ onBeforeUnmount(stopConnectPoll);
 
 .server-id,
 .mono {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
 }
 
 .server-id {
@@ -1069,7 +1069,7 @@ onBeforeUnmount(stopConnectPoll);
 .detail-pre {
   margin: 12px 0 0;
   padding: 14px;
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-app);
   border: 1px solid var(--ordo-border-color);
   font-size: 12px;
@@ -1101,19 +1101,19 @@ onBeforeUnmount(stopConnectPoll);
 
 .metrics-table__row {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-app);
   border: 1px solid var(--ordo-border-color);
   font-size: 12px;
 }
 
 .metrics-table__name {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-primary);
 }
 
 .metrics-table__value {
-  color: #335eea;
+  color: var(--ordo-accent);
 }
 
 .metrics-table__labels {

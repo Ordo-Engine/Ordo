@@ -254,7 +254,7 @@ function cancelEdit() {
         </div>
 
         <div v-if="isNew" class="fact-item is-active">
-          <div class="fact-item__name" style="opacity: 0.5">
+          <div class="fact-item__name" style="font-style: italic">
             {{ form.name || t('facts.newPlaceholder') }}
           </div>
           <div class="fact-item__source">{{ prefillHint || t('facts.editorNew') }}</div>
@@ -392,7 +392,7 @@ function cancelEdit() {
 
 .fact-item__name {
   font-size: 13px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-primary);
   margin-bottom: 4px;
 }
@@ -434,11 +434,12 @@ function cancelEdit() {
   display: flex;
 }
 .fact-item__del:hover {
-  background: rgba(255, 80, 80, 0.15);
-  color: #e34d59;
+  background: var(--ordo-error-bg);
+  color: var(--ordo-error);
 }
 
 .fact-editor {
+  background: var(--ordo-bg-panel);
   flex: 1;
   overflow-y: auto;
   padding: 16px;

@@ -64,7 +64,7 @@ const tabs = computed(() => [
 
 .release-nav__link {
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   font-size: 13px;
   color: var(--ordo-text-secondary);
   text-decoration: none;
@@ -79,7 +79,8 @@ const tabs = computed(() => [
 }
 
 .release-nav__link.is-active {
-  background: color-mix(in srgb, var(--td-brand-color) 12%, transparent);
-  color: var(--td-brand-color);
+  background: var(--ordo-bg-pressed);
+  color: var(--ordo-text-primary);
+  font-weight: 600;
 }
 </style>

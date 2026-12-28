@@ -439,10 +439,12 @@ async function runTrace() {
             <span
               v-if="entry.result"
               class="code-badge code-badge--sm"
-              :style="entry.result.code === 'error' ? 'color:#ff4d4f' : ''"
+              :style="entry.result.code === 'error' ? 'color:var(--ordo-error)' : ''"
               >{{ entry.result.code }}</span
             >
-            <span v-else class="code-badge code-badge--sm" style="color: #ff4d4f">error</span>
+            <span v-else class="code-badge code-badge--sm" style="color: var(--ordo-error)"
+              >error</span
+            >
             <span class="history-entry__duration" v-if="entry.result">{{
               formatDuration(entry.result.duration_us)
             }}</span>
@@ -501,12 +503,12 @@ async function runTrace() {
 }
 
 .trace-json-input {
-  font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 13px;
   line-height: 1.6;
   padding: 12px;
   border: 1px solid var(--ordo-border);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-card);
   color: var(--ordo-text-primary);
   resize: vertical;
@@ -524,7 +526,7 @@ async function runTrace() {
 .test-cases-section {
   margin-top: 14px;
   border: 1px solid var(--ordo-border);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   overflow: hidden;
 }
 
@@ -555,7 +557,7 @@ async function runTrace() {
   font-size: 11px;
   background: var(--ordo-bg-app);
   padding: 1px 6px;
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   font-weight: 500;
   color: var(--ordo-text-tertiary);
 }
@@ -665,7 +667,7 @@ async function runTrace() {
   font-size: 10px;
   background: var(--ordo-bg-app);
   padding: 1px 5px;
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   color: var(--ordo-text-tertiary);
 }
 
@@ -682,20 +684,20 @@ async function runTrace() {
 
 /* ── Result card ── */
 .trace-result-card {
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   padding: 16px;
   border: 1px solid var(--ordo-border);
   background: var(--ordo-bg-card);
 }
 
 .trace-result-card--success {
-  border-color: color-mix(in srgb, #52c41a 30%, transparent);
-  background: color-mix(in srgb, #52c41a 4%, var(--ordo-bg-card));
+  border-color: color-mix(in srgb, var(--ordo-success) 30%, transparent);
+  background: color-mix(in srgb, var(--ordo-success) 4%, var(--ordo-bg-card));
 }
 
 .trace-result-card--error {
-  border-color: color-mix(in srgb, #ff4d4f 30%, transparent);
-  background: color-mix(in srgb, #ff4d4f 4%, var(--ordo-bg-card));
+  border-color: color-mix(in srgb, var(--ordo-error) 30%, transparent);
+  background: color-mix(in srgb, var(--ordo-error) 4%, var(--ordo-bg-card));
 }
 
 .trace-result-card__code {
@@ -707,7 +709,7 @@ async function runTrace() {
 }
 
 .code-badge {
-  font-family: monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 12px;
   font-weight: 700;
   padding: 2px 8px;
@@ -741,7 +743,7 @@ async function runTrace() {
 }
 
 .trace-result-card__output {
-  font-family: monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 12px;
   background: var(--ordo-bg-app);
   border-radius: 6px;
@@ -768,13 +770,13 @@ async function runTrace() {
 }
 
 .expect-badge--pass {
-  background: color-mix(in srgb, #52c41a 15%, transparent);
-  color: #52c41a;
+  background: color-mix(in srgb, var(--ordo-success) 15%, transparent);
+  color: var(--ordo-success);
 }
 
 .expect-badge--fail {
-  background: color-mix(in srgb, #ff4d4f 15%, transparent);
-  color: #ff4d4f;
+  background: color-mix(in srgb, var(--ordo-error) 15%, transparent);
+  color: var(--ordo-error);
 }
 
 .expect-label {
@@ -793,7 +795,7 @@ async function runTrace() {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-family: monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 11px;
 }
 
@@ -804,11 +806,11 @@ async function runTrace() {
 }
 
 .expect-diff-exp {
-  color: #52c41a;
+  color: var(--ordo-success);
 }
 
 .expect-diff-act {
-  color: #ff4d4f;
+  color: var(--ordo-error);
 }
 
 /* ── Result actions ── */
@@ -823,7 +825,7 @@ async function runTrace() {
 /* ── Step waterfall ── */
 .trace-steps {
   border: 1px solid var(--ordo-border);
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   padding: 16px;
   background: var(--ordo-bg-card);
 }
@@ -841,7 +843,7 @@ async function runTrace() {
 }
 
 .trace-steps__path {
-  font-family: monospace;
+  font-family: var(--ordo-font-mono);
   font-weight: 400;
   text-transform: none;
   letter-spacing: 0;
@@ -885,7 +887,7 @@ async function runTrace() {
 }
 
 .trace-step--terminal .trace-step__icon {
-  color: #52c41a;
+  color: var(--ordo-success);
 }
 
 .trace-step__name {
@@ -896,7 +898,7 @@ async function runTrace() {
 .trace-step__duration {
   font-size: 11px;
   color: var(--ordo-text-tertiary);
-  font-family: monospace;
+  font-family: var(--ordo-font-mono);
 }
 
 /* ── Error ── */
@@ -905,10 +907,10 @@ async function runTrace() {
   align-items: center;
   gap: 8px;
   padding: 12px 16px;
-  border-radius: 8px;
-  background: color-mix(in srgb, #ff4d4f 8%, var(--ordo-bg-card));
-  border: 1px solid color-mix(in srgb, #ff4d4f 30%, transparent);
-  color: #ff4d4f;
+  border-radius: var(--ordo-radius-xl);
+  background: color-mix(in srgb, var(--ordo-error) 8%, var(--ordo-bg-card));
+  border: 1px solid color-mix(in srgb, var(--ordo-error) 30%, transparent);
+  color: var(--ordo-error);
   font-size: 13px;
 }
 
@@ -916,7 +918,7 @@ async function runTrace() {
 .history-entry {
   padding: 10px 14px;
   border: 1px solid var(--ordo-border);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-card);
   cursor: pointer;
   transition: background 0.15s;
@@ -942,7 +944,7 @@ async function runTrace() {
 .history-entry__time {
   font-size: 11px;
   color: var(--ordo-text-tertiary);
-  font-family: monospace;
+  font-family: var(--ordo-font-mono);
 }
 
 .history-entry__meta {
@@ -954,6 +956,6 @@ async function runTrace() {
 .history-entry__duration {
   font-size: 11px;
   color: var(--ordo-text-tertiary);
-  font-family: monospace;
+  font-family: var(--ordo-font-mono);
 }
 </style>

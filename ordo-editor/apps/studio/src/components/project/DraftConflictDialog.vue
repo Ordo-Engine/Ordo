@@ -94,7 +94,7 @@ const serverJson = computed(() => JSON.stringify(props.serverDraft, null, 2));
   color: var(--ordo-text-primary);
   font-size: 12px;
   line-height: 1.5;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   white-space: pre-wrap;
   word-break: break-word;
 }

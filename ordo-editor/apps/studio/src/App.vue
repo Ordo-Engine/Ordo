@@ -1,14 +1,24 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, computed, provide } from 'vue';
+import { onMounted, onBeforeUnmount, computed, provide, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/stores/auth';
+import { usePreferencesStore } from '@/stores/preferences';
 import { useProjectStore } from '@/stores/project';
 import { LOCALE_KEY, type Lang } from '@ordo-engine/editor-vue';
 import CommandPalette from '@/components/CommandPalette.vue';
 
 const auth = useAuthStore();
 const projectStore = useProjectStore();
-const { locale } = useI18n();
+// Keeps following the system theme on every page, not only once Settings was opened.
+usePreferencesStore();
+const { t, locale } = useI18n();
+
+// The first navigation waits for the workspace, so say that it is loading.
+const ready = ref(false);
+void useRouter()
+  .isReady()
+  .finally(() => (ready.value = true));
 
 // Warn before a browser refresh / tab-close / navigation-away wipes unsaved
 // rule edits — open drafts live only in memory (Pinia), so a reload loses them.
@@ -47,6 +57,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <div v-if="!ready" class="app-boot" role="status">
+    <t-loading size="small" :text="t('common.loading')" :delay="300" />
+  </div>
   <router-view />
   <CommandPalette />
 </template>
+
+<style scoped>
+.app-boot {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--ordo-bg-app);
+}
+</style>

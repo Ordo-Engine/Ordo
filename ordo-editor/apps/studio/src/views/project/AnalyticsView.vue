@@ -97,7 +97,7 @@ function renderCharts() {
           name: t('analytics.errors'),
           type: 'line',
           showSymbol: false,
-          itemStyle: { color: '#e34d59' },
+          itemStyle: { color: '#c01a0b' },
           data: errors,
         },
       ],

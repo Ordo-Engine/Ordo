@@ -399,7 +399,7 @@ function submit() {
 .ai-plan {
   margin: 2px 10px 6px;
   border: 1px solid var(--c-border);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--c-elev);
   overflow: hidden;
   flex-shrink: 0;
@@ -742,7 +742,7 @@ function submit() {
   margin: 0 12px 8px;
   padding: 5px 4px;
   border: 1px solid var(--c-border);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--c-elev);
 }
 .ai-changed-row {
@@ -800,12 +800,12 @@ function submit() {
   margin: 6px 12px 12px;
   padding: 9px 10px 7px;
   border: 1px solid var(--c-border-2);
-  border-radius: 12px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--c-elev);
   transition: border-color 0.12s;
 }
 .ai-composer:focus-within {
-  border-color: rgba(74, 158, 255, 0.6);
+  border-color: color-mix(in srgb, var(--ordo-accent) 60%, transparent);
 }
 .ai-composer.disabled {
   opacity: 0.55;
@@ -895,7 +895,7 @@ function submit() {
   opacity: 0.7;
 }
 .ai-mode.agent {
-  border-color: rgba(74, 158, 255, 0.55);
+  border-color: color-mix(in srgb, var(--ordo-accent) 55%, transparent);
   color: var(--c-accent);
   background: var(--c-accent-soft);
 }
@@ -967,7 +967,7 @@ function submit() {
   width: 26px;
   height: 26px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--c-accent);
   color: #fff;
   cursor: pointer;

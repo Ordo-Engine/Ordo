@@ -565,7 +565,7 @@ function goToCreateEnvironment() {
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--td-warning-color-light, #fff3cd);
   font-size: 13px;
   color: var(--ordo-text-secondary);

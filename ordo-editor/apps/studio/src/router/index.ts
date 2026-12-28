@@ -1,4 +1,5 @@
-import { createRouter, createWebHistory } from 'vue-router';
+import { createRouter, createWebHistory, type RouteParams } from 'vue-router';
+import { UnreachableError } from '@/api/connection';
 import { useAuthStore } from '@/stores/auth';
 import { useOrgStore } from '@/stores/org';
 import { useProjectStore } from '@/stores/project';
@@ -265,11 +266,13 @@ router.beforeEach((to) => {
 // stores and no way to recover. No-ops (and stays synchronous) when the stores
 // already match the URL, so intra-project navigation pays nothing.
 router.beforeEach(async (to) => {
-  const auth = useAuthStore();
-  if (!auth.isLoggedIn) return;
+  if (useAuthStore().isLoggedIn) await enterWorkspace(to.params);
+});
 
-  const orgId = typeof to.params.orgId === 'string' ? to.params.orgId : null;
-  const projectId = typeof to.params.projectId === 'string' ? to.params.projectId : null;
+/** Selects the org and project named in the URL. Also run again by a retry. */
+export async function enterWorkspace(params: RouteParams) {
+  const orgId = typeof params.orgId === 'string' ? params.orgId : null;
+  const projectId = typeof params.projectId === 'string' ? params.projectId : null;
 
   if (orgId) {
     const orgStore = useOrgStore();
@@ -278,7 +281,9 @@ router.beforeEach(async (to) => {
       // this is correct even when the org isn't in the cached switcher list.
       try {
         await orgStore.selectOrg(orgId);
-      } catch {
+      } catch (error) {
+        // Nothing else will load either: show that instead of waiting for it.
+        if (error instanceof UnreachableError) return;
         // Inaccessible/removed org — let the view render its own error/empty
         // state rather than blocking navigation.
       }
@@ -299,6 +304,6 @@ router.beforeEach(async (to) => {
       }
     }
   }
-});
+}
 
 export default router;

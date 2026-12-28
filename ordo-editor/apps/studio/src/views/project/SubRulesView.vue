@@ -455,7 +455,7 @@ onMounted(loadAssets);
 .sub-rule-item__main small {
   overflow: hidden;
   color: var(--ordo-text-tertiary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -593,7 +593,7 @@ onMounted(loadAssets);
   border-radius: var(--ordo-radius-sm);
   background: var(--ordo-bg-code, rgba(15, 23, 42, 0.04));
   color: var(--ordo-text-primary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 12px;
   white-space: normal;
   word-break: break-all;

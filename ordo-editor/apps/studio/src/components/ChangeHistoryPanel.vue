@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { RulesetHistoryEntry } from '@/api/types';
+import { historyActionText } from '@/utils/history-action';
 
 const props = defineProps<{
   entries: RulesetHistoryEntry[];
@@ -93,7 +94,9 @@ function sourceBadgeLabel(source: RulesetHistoryEntry['source']) {
 
       <div v-if="currentEntry" class="history-panel__current">
         <div class="history-panel__current-label">{{ t('historyPanel.current') }}</div>
-        <div class="history-panel__current-action">{{ currentEntry.action }}</div>
+        <div class="history-panel__current-action">
+          {{ historyActionText(t, currentEntry.action) }}
+        </div>
       </div>
 
       <div v-if="loading" class="history-panel__empty">
@@ -113,7 +116,7 @@ function sourceBadgeLabel(source: RulesetHistoryEntry['source']) {
           <div class="history-entry__marker"></div>
           <div class="history-entry__body">
             <div class="history-entry__headline">
-              <div class="history-entry__action">{{ entry.action }}</div>
+              <div class="history-entry__action">{{ historyActionText(t, entry.action) }}</div>
               <span
                 v-if="sourceBadgeLabel(entry.source)"
                 class="history-entry__badge"
@@ -144,8 +147,8 @@ function sourceBadgeLabel(source: RulesetHistoryEntry['source']) {
   width: 320px;
   background: color-mix(in srgb, var(--ordo-bg-panel) 94%, transparent);
   border: 1px solid var(--ordo-border-color);
-  border-radius: 14px;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.24);
+  border-radius: var(--ordo-radius-xl);
+  box-shadow: var(--ordo-shadow-lg);
   backdrop-filter: blur(14px);
   overflow: hidden;
 }
@@ -203,7 +206,7 @@ function sourceBadgeLabel(source: RulesetHistoryEntry['source']) {
   border: 1px solid var(--ordo-border-color);
   background: var(--ordo-bg-item);
   color: var(--ordo-text-primary);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   height: 30px;
   padding: 0 10px;
   display: inline-flex;
@@ -226,7 +229,7 @@ function sourceBadgeLabel(source: RulesetHistoryEntry['source']) {
 .history-panel__current {
   margin-bottom: 12px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-active-bg);
 }
 
@@ -264,7 +267,7 @@ function sourceBadgeLabel(source: RulesetHistoryEntry['source']) {
 .history-entry {
   width: 100%;
   border: 1px solid var(--ordo-border-light);
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-item);
   color: inherit;
   padding: 10px;
@@ -333,13 +336,13 @@ function sourceBadgeLabel(source: RulesetHistoryEntry['source']) {
 }
 
 .history-entry__badge.is-restore {
-  background: rgba(232, 148, 20, 0.16);
-  color: #d68a13;
+  background: var(--ordo-warning-bg);
+  color: var(--ordo-warning);
 }
 
 .history-entry__badge.is-create {
-  background: rgba(41, 141, 72, 0.16);
-  color: #2f8f4c;
+  background: var(--ordo-success-bg);
+  color: var(--ordo-success);
 }
 
 .history-entry__meta {

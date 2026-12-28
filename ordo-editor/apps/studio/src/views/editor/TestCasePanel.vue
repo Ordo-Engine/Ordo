@@ -1003,7 +1003,7 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   background: var(--ordo-hover-bg);
   border-radius: 3px;
   padding: 1px 6px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 10px;
   color: var(--ordo-text-tertiary);
   max-width: 160px;
@@ -1025,18 +1025,25 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   color: var(--ordo-text-tertiary);
 }
 .badge--pass {
-  background: rgba(34, 197, 94, 0.12);
-  color: #16a34a;
+  background: var(--ordo-success-bg);
+  color: var(--ordo-success);
 }
 .badge--fail {
-  background: rgba(239, 68, 68, 0.12);
-  color: #dc2626;
+  background: var(--ordo-error-bg);
+  color: var(--ordo-error);
 }
 
 .test-panel__actions {
   display: flex;
   gap: 4px;
   margin-left: auto;
+}
+
+@media (max-width: 720px) {
+  .test-panel__header {
+    height: auto;
+    flex-wrap: wrap;
+  }
 }
 
 .close-btn {
@@ -1079,10 +1086,9 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
 .sub-rule-probe__result {
   min-width: 0;
   overflow-y: auto;
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  border-radius: 10px;
-  background: linear-gradient(180deg, rgba(15, 23, 32, 0.46), rgba(15, 23, 32, 0.2)),
-    var(--ordo-bg-main, var(--ordo-hover-bg));
+  border: 1px solid var(--ordo-border-color);
+  border-radius: var(--ordo-radius-xl);
+  background: var(--ordo-bg-secondary);
   padding: 12px;
 }
 
@@ -1110,8 +1116,8 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
 }
 
 .panel-empty-small--probe {
-  border: 1px dashed rgba(148, 163, 184, 0.22);
-  border-radius: 8px;
+  border: 1px dashed var(--ordo-border-color);
+  border-radius: var(--ordo-radius-xl);
   justify-content: center;
   min-height: 180px;
   color: var(--ordo-text-tertiary);
@@ -1152,10 +1158,10 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   transition: border-color 0.1s;
 }
 .test-item--pass {
-  border-left-color: #22c55e;
+  border-left-color: var(--ordo-success);
 }
 .test-item--fail {
-  border-left-color: #ef4444;
+  border-left-color: var(--ordo-error);
 }
 
 .test-item__row {
@@ -1195,12 +1201,12 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   border: 1px solid var(--ordo-border-color);
 }
 .dot--pass {
-  background: rgba(34, 197, 94, 0.15);
-  color: #16a34a;
+  background: var(--ordo-success-bg);
+  color: var(--ordo-success);
 }
 .dot--fail {
-  background: rgba(239, 68, 68, 0.15);
-  color: #dc2626;
+  background: var(--ordo-error-bg);
+  color: var(--ordo-error);
 }
 
 .test-item__info {
@@ -1264,10 +1270,10 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   background: var(--ordo-bg-main, var(--ordo-hover-bg));
 }
 .result--pass {
-  border: 1px solid rgba(34, 197, 94, 0.3);
+  border: 1px solid color-mix(in srgb, var(--ordo-success) 30%, transparent);
 }
 .result--fail {
-  border: 1px solid rgba(239, 68, 68, 0.25);
+  border: 1px solid color-mix(in srgb, var(--ordo-error) 25%, transparent);
 }
 
 .detail-label {
@@ -1281,7 +1287,7 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
 .detail-code {
   margin: 0;
   padding: 6px 8px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 11px;
   color: var(--ordo-text-primary);
   background: var(--ordo-bg-deep, rgba(0, 0, 0, 0.06));
@@ -1291,8 +1297,8 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   line-height: 1.5;
 }
 .detail-code--actual {
-  background: rgba(239, 68, 68, 0.05);
-  border: 1px solid rgba(239, 68, 68, 0.15);
+  background: var(--ordo-error-bg);
+  border: 1px solid color-mix(in srgb, var(--ordo-error) 20%, transparent);
 }
 
 .expect-row {
@@ -1301,16 +1307,16 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   flex-wrap: wrap;
 }
 .expect-pill {
-  background: rgba(99, 102, 241, 0.1);
+  background: var(--ordo-accent-bg);
   border-radius: 4px;
   padding: 2px 7px;
   font-size: 11px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-secondary);
 }
 .expect-pill--actual {
-  background: rgba(239, 68, 68, 0.1);
-  color: #dc2626;
+  background: var(--ordo-error-bg);
+  color: var(--ordo-error);
 }
 
 .failures {
@@ -1329,26 +1335,26 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   background: transparent;
   text-align: left;
   font-size: 11px;
-  color: #ef4444;
+  color: var(--ordo-error);
   line-height: 1.4;
   cursor: pointer;
 }
 
 .failure-line:hover {
-  color: #dc2626;
+  color: var(--ordo-error);
 }
 .failure-icon {
   flex-shrink: 0;
   margin-top: 1px;
-  color: #ef4444;
+  color: var(--ordo-error);
 }
 
 .failure-kind {
   flex-shrink: 0;
   border-radius: 999px;
   padding: 1px 6px;
-  background: rgba(239, 68, 68, 0.1);
-  color: #f87171;
+  background: var(--ordo-error-bg);
+  color: var(--ordo-error);
   font-size: 10px;
   font-weight: 700;
 }
@@ -1361,11 +1367,10 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
 }
 
 .trace-section {
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  border-radius: 8px;
+  border: 1px solid var(--ordo-border-color);
+  border-radius: var(--ordo-radius-xl);
   padding: 10px;
-  background: linear-gradient(180deg, rgba(15, 23, 32, 0.46), rgba(15, 23, 32, 0.2)),
-    var(--ordo-bg-main, var(--ordo-hover-bg));
+  background: var(--ordo-bg-secondary);
 }
 
 .trace-section__header {
@@ -1381,7 +1386,7 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   flex-wrap: wrap;
   gap: 8px;
   color: var(--ordo-text-tertiary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 10px;
 }
 
@@ -1456,14 +1461,14 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
   overflow: hidden;
 }
 .json-wrap.has-error {
-  border-color: #ef4444;
+  border-color: var(--ordo-error);
 }
 
 .json-editor {
   width: 100%;
   background: var(--ordo-bg-deep, var(--ordo-bg-panel));
   color: var(--ordo-text-primary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 11px;
   border: none;
   padding: 6px 8px;

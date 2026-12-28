@@ -37,6 +37,21 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+textarea {
+  font-family: inherit;
+}
+
+::placeholder {
+  color: var(--ordo-text-tertiary);
+}
+
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--ordo-font-mono);
+}
+
 #app {
   height: 100%;
   display: flex;
@@ -61,7 +76,9 @@ body {
 
 /* Card hover utility */
 .card-hover {
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
   cursor: pointer;
 }
 .card-hover:hover {

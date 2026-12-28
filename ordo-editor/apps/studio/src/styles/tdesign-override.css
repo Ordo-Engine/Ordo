@@ -9,23 +9,43 @@
  */
 
 :root,
-[data-theme='light'] {
-  /* Brand / primary */
+:root[theme-mode] {
+  /* Brand / primary. One block for light and dark: the ordo tokens switch. */
   --td-brand-color: var(--ordo-accent);
   --td-brand-color-1: var(--ordo-accent-bg);
-  --td-brand-color-2: #cce0f5;
-  --td-brand-color-3: #99c2eb;
-  --td-brand-color-4: #66a3e0;
-  --td-brand-color-5: #3385d6;
+  --td-brand-color-2: color-mix(in srgb, var(--ordo-accent) 20%, var(--ordo-bg-panel));
+  --td-brand-color-3: color-mix(in srgb, var(--ordo-accent) 40%, var(--ordo-bg-panel));
+  --td-brand-color-4: color-mix(in srgb, var(--ordo-accent) 60%, var(--ordo-bg-panel));
+  --td-brand-color-5: color-mix(in srgb, var(--ordo-accent) 80%, var(--ordo-bg-panel));
   --td-brand-color-6: var(--ordo-accent);
   --td-brand-color-7: var(--ordo-accent-hover);
-  --td-brand-color-8: #004d8a;
+  --td-brand-color-8: var(--ordo-accent-hover);
+  --td-brand-color-hover: var(--ordo-accent-hover);
+  --td-brand-color-active: var(--ordo-accent-hover);
 
-  /* Status colors */
   --td-success-color: var(--ordo-success);
+  --td-success-color-hover: color-mix(in srgb, var(--ordo-success) 85%, var(--ordo-bg-panel));
+  --td-success-color-active: var(--ordo-success);
+  --td-success-color-disabled: color-mix(in srgb, var(--ordo-success) 40%, var(--ordo-bg-panel));
+  --td-success-color-focus: color-mix(in srgb, var(--ordo-success) 20%, var(--ordo-bg-panel));
+  --td-success-color-light: var(--ordo-success-bg);
+  --td-success-color-light-hover: var(--ordo-success-bg);
+
   --td-warning-color: var(--ordo-warning);
+  --td-warning-color-hover: color-mix(in srgb, var(--ordo-warning) 85%, var(--ordo-bg-panel));
+  --td-warning-color-active: var(--ordo-warning);
+  --td-warning-color-disabled: color-mix(in srgb, var(--ordo-warning) 40%, var(--ordo-bg-panel));
+  --td-warning-color-focus: color-mix(in srgb, var(--ordo-warning) 20%, var(--ordo-bg-panel));
+  --td-warning-color-light: var(--ordo-warning-bg);
+  --td-warning-color-light-hover: var(--ordo-warning-bg);
+
   --td-error-color: var(--ordo-error);
-  --td-info-color: var(--ordo-info);
+  --td-error-color-hover: color-mix(in srgb, var(--ordo-error) 85%, var(--ordo-bg-panel));
+  --td-error-color-active: var(--ordo-error);
+  --td-error-color-disabled: color-mix(in srgb, var(--ordo-error) 40%, var(--ordo-bg-panel));
+  --td-error-color-focus: color-mix(in srgb, var(--ordo-error) 20%, var(--ordo-bg-panel));
+  --td-error-color-light: var(--ordo-error-bg);
+  --td-error-color-light-hover: var(--ordo-error-bg);
 
   /* Text */
   --td-text-color-primary: var(--ordo-text-primary);
@@ -41,19 +61,22 @@
   --td-bg-color-container: var(--ordo-bg-panel);
   --td-bg-color-container-hover: var(--ordo-bg-item-hover);
   --td-bg-color-container-select: var(--ordo-bg-selected);
-  --td-bg-color-component: var(--ordo-gray-100);
-  --td-bg-color-component-hover: var(--ordo-gray-200);
-  --td-bg-color-component-disabled: var(--ordo-gray-100);
-  --td-bg-color-secondarycontainer: var(--ordo-gray-50);
+  --td-bg-color-component: var(--ordo-bg-tertiary);
+  --td-bg-color-component-hover: var(--ordo-bg-pressed);
+  --td-bg-color-component-disabled: var(--ordo-bg-disabled);
+  --td-bg-color-secondarycontainer: var(--ordo-bg-secondary);
   --td-bg-color-input: var(--ordo-bg-input);
 
   /* Border */
   --td-component-border: var(--ordo-border-color);
   --td-border-level-1-color: var(--ordo-border-color);
-  --td-border-level-2-color: var(--ordo-border-light);
+  --td-component-stroke: var(--ordo-border-color);
+  /* Edges of inputs, checkboxes and outline buttons */
+  --td-border-level-2-color: var(--ordo-control-border);
 
   /* Radius */
   --td-radius-small: var(--ordo-radius-sm);
+  --td-radius-default: var(--ordo-radius-md);
   --td-radius-medium: var(--ordo-radius-md);
   --td-radius-large: var(--ordo-radius-lg);
   --td-radius-extraLarge: var(--ordo-radius-xl);
@@ -65,36 +88,6 @@
 
   /* Font */
   --td-font-family: var(--ordo-font-sans);
-}
-
-[data-theme='dark'],
-:root[theme-mode='dark'] {
-  --td-brand-color: var(--ordo-accent);
-  --td-brand-color-1: rgba(55, 148, 255, 0.08);
-  --td-brand-color-6: var(--ordo-accent);
-  --td-brand-color-7: var(--ordo-accent-hover);
-
-  --td-success-color: var(--ordo-success);
-  --td-warning-color: var(--ordo-warning);
-  --td-error-color: var(--ordo-error);
-  --td-info-color: var(--ordo-info);
-
-  --td-text-color-primary: var(--ordo-text-primary);
-  --td-text-color-secondary: var(--ordo-text-secondary);
-  --td-text-color-placeholder: var(--ordo-text-tertiary);
-  --td-text-color-disabled: var(--ordo-gray-500);
-  --td-text-color-anti: var(--ordo-text-inverse);
-
-  --td-bg-color-page: var(--ordo-bg-app);
-  --td-bg-color-container: var(--ordo-bg-panel);
-  --td-bg-color-container-hover: var(--ordo-bg-item-hover);
-  --td-bg-color-container-select: var(--ordo-bg-selected);
-  --td-bg-color-component: var(--ordo-gray-300);
-  --td-bg-color-input: var(--ordo-bg-input);
-
-  --td-component-border: var(--ordo-border-color);
-  --td-border-level-1-color: var(--ordo-border-color);
-  --td-border-level-2-color: var(--ordo-border-light);
 }
 
 /* ── Fine-tune TDesign component appearance ── */
@@ -143,6 +136,11 @@
 .t-button .t-icon {
   flex-shrink: 0;
   vertical-align: middle;
+}
+
+/* Cards stand out by their edge, like every other panel */
+.t-card {
+  border: 1px solid var(--ordo-border-color);
 }
 
 /* Dialog */

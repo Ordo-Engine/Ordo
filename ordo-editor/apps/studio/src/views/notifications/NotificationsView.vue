@@ -193,7 +193,7 @@ function navigateToRelease(n: { ref_id?: string; payload: Record<string, unknown
   align-items: flex-start;
   gap: 12px;
   padding: 12px 16px;
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   cursor: pointer;
   transition: background 0.15s;
   position: relative;
@@ -230,13 +230,13 @@ function navigateToRelease(n: { ref_id?: string; payload: Record<string, unknown
 }
 
 .notif-icon--success {
-  background: color-mix(in srgb, #52c41a 15%, transparent);
-  color: #52c41a;
+  background: color-mix(in srgb, var(--ordo-success) 15%, transparent);
+  color: var(--ordo-success);
 }
 
 .notif-icon--error {
-  background: color-mix(in srgb, #ff4d4f 15%, transparent);
-  color: #ff4d4f;
+  background: color-mix(in srgb, var(--ordo-error) 15%, transparent);
+  color: var(--ordo-error);
 }
 
 .notif-icon--info {

@@ -124,7 +124,7 @@ function close() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     visible.value ? close() : open();
   }
@@ -223,11 +223,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
   max-height: 480px;
   background: var(--ordo-bg-panel);
   border: 1px solid var(--ordo-border-color);
-  border-radius: 12px;
+  border-radius: var(--ordo-radius-xl);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--ordo-shadow-lg);
 }
 
 .palette-input-wrap {
@@ -303,7 +303,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
 }
 
 .palette-item.is-selected {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--ordo-bg-secondary);
 }
 
 .palette-item__label {

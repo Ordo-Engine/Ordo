@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { connection, ping, UnreachableError } from '@/api/connection';
+import { enterWorkspace } from '@/router';
+import ConnectionLost from './ConnectionLost.vue';
 import { useI18n } from 'vue-i18n';
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next';
 import platformLogo from '@/assets/platform-logo.png';
@@ -214,167 +217,128 @@ const viewKey = computed(() => {
   return record.path.replace(/:(\w+)/g, (_, key: string) => String(route.params[key] ?? ''));
 });
 
-// ── Page info ────────────────────────────────────────────────────────────────
-
-const pageInfo = computed(() => {
-  const name = route.name?.toString();
-  switch (name) {
-    case 'dashboard':
-      return {
-        title: t('nav.dashboard'),
-        subtitle: t('shell.dashboardSubtitle', {
-          projects: projectStore.projects.length,
-          members: orgStore.members.length,
-          servers: serverStore.servers.filter((s) => s.status === 'online').length,
-        }),
-      };
-    case 'orgs':
-      return { title: t('nav.orgs'), subtitle: t('org.subtitle') };
-    case 'notifications':
-      return { title: t('notifications.title'), subtitle: '' };
-    case 'projects':
-      return { title: t('nav.projects'), subtitle: t('shell.projectsSubtitle') };
-    case 'org-members':
-      return { title: t('nav.members'), subtitle: t('shell.membersSubtitle') };
-    case 'org-roles':
-    case 'org-role-create':
-    case 'org-role-edit':
-      return { title: t('nav.roles'), subtitle: t('shell.rolesSubtitle') };
-    case 'org-settings':
-      return { title: t('nav.orgSettings'), subtitle: t('shell.orgSettingsSubtitle') };
-    case 'settings':
-      return { title: t('nav.settings'), subtitle: t('shell.settingsSubtitle') };
-    case 'servers':
-      return { title: t('settings.serverRegistry.title'), subtitle: t('shell.serversSubtitle') };
-    case 'org-servers':
-      return { title: t('settings.serverRegistry.title'), subtitle: t('shell.serversSubtitle') };
-    case 'editor':
-    case 'editor-ruleset':
-      return {
-        title: currentProject.value?.name ?? t('projectNav.rules'),
-        subtitle: t('shell.editorSubtitle'),
-      };
-    case 'facts':
-      return { title: t('projectNav.facts'), subtitle: t('facts.desc') };
-    case 'concepts':
-      return { title: t('projectNav.concepts'), subtitle: t('concepts.desc') };
-    case 'contracts':
-      return { title: t('projectNav.contracts'), subtitle: t('contracts.desc') };
-    case 'project-sub-rules':
-      return { title: t('projectNav.subRules'), subtitle: t('subRules.desc') };
-    case 'tests':
-      return { title: t('projectNav.tests'), subtitle: t('shell.testsSubtitle') };
-    case 'versions':
-      return { title: t('projectNav.versions'), subtitle: t('shell.versionsSubtitle') };
-    case 'project-trace':
-      return { title: t('projectNav.trace'), subtitle: '' };
-    case 'project-releases':
-    case 'project-release-requests':
-    case 'project-release-request-create':
-    case 'project-release-request-detail':
-    case 'project-release-policies':
-    case 'project-release-history':
-      return { title: t('projectNav.releases'), subtitle: t('releaseCenter.subtitle') };
-    case 'project-environments':
-    case 'project-environment-create':
-    case 'project-environment-edit':
-      return { title: t('projectNav.environments'), subtitle: '' };
-    case 'project-analytics':
-      return { title: t('projectNav.analytics'), subtitle: '' };
-    case 'project-integrate':
-      return { title: t('projectNav.integrate'), subtitle: '' };
-    case 'project-instances':
-      return { title: t('projectNav.instances'), subtitle: t('projectInstances.bindingDesc') };
-    case 'project-settings':
-      return { title: t('projectNav.settings'), subtitle: t('projectSettings.serverBindingDesc') };
-    case 'marketplace':
-      return { title: t('marketplace.title'), subtitle: t('marketplace.subtitle') };
-    case 'marketplace-detail':
-      return { title: t('marketplace.detail'), subtitle: t('marketplace.subtitle') };
-    default:
-      return {
-        title: t('nav.dashboard'),
-        subtitle: t('shell.dashboardSubtitle', {
-          projects: projectStore.projects.length,
-          members: orgStore.members.length,
-          servers: serverStore.servers.filter((s) => s.status === 'online').length,
-        }),
-      };
-  }
-});
-
 // ── Nav items ────────────────────────────────────────────────────────────────
+// One bar for both levels: inside a project it shows the project's own work
+// (rules, tests, versions, releases first), outside it shows workspace pages.
 
-const workspaceItems = computed(() => {
-  const projectTarget = currentOrgId.value ? `/orgs/${currentOrgId.value}/projects` : '/orgs';
+interface NavEntry {
+  value: string;
+  label: string;
+  to?: string;
+  active: boolean;
+  children?: { label: string; to: string; active: boolean }[];
+}
+
+const NAV_ICONS: Record<string, string> = {
+  editor: 'file-code',
+  tests: 'task-checked',
+  versions: 'history',
+  releases: 'cloud-upload',
+  data: 'data',
+  runtime: 'server',
+  settings: 'setting',
+  dashboard: 'dashboard-1',
+  projects: 'layers',
+  members: 'usergroup',
+  roles: 'secured',
+  servers: 'internet',
+  orgSettings: 'setting-1',
+};
+
+const navOpen = ref(false);
+watch(
+  () => route.fullPath,
+  () => (navOpen.value = false)
+);
+
+const navItems = computed<NavEntry[]>(() => {
+  const path = route.path;
+  if (currentProjectId.value) {
+    const base = `/orgs/${route.params.orgId}/projects/${currentProjectId.value}`;
+    const leaf = (value: string, label: string, sub: string): NavEntry => ({
+      value,
+      label,
+      to: base + sub,
+      active: path.startsWith(base + sub),
+    });
+    const group = (value: string, label: string, items: [string, string][]): NavEntry => {
+      const children = items.map(([text, sub]) => ({
+        label: text,
+        to: base + sub,
+        active: path.startsWith(base + sub),
+      }));
+      return { value, label, children, active: children.some((c) => c.active) };
+    };
+    const releases = leaf('releases', t('projectNav.releases'), '/releases');
+    return [
+      leaf('editor', t('projectNav.rules'), '/editor'),
+      leaf('tests', t('projectNav.tests'), '/tests'),
+      leaf('versions', t('projectNav.versions'), '/versions'),
+      { ...releases, active: releases.active || path.endsWith('/deployments') },
+      group('data', t('workbench.navData'), [
+        [t('projectNav.facts'), '/facts'],
+        [t('projectNav.concepts'), '/concepts'],
+        [t('projectNav.contracts'), '/contracts'],
+      ]),
+      group('runtime', t('workbench.navRuntime'), [
+        [t('projectNav.environments'), '/environments'],
+        [t('projectNav.instances'), '/instances'],
+        [t('projectNav.analytics'), '/analytics'],
+        [t('projectNav.integrate'), '/integrate'],
+      ]),
+      leaf('settings', t('projectNav.settings'), '/settings'),
+    ];
+  }
+
+  const org = currentOrgId.value ? `/orgs/${currentOrgId.value}` : '';
+  const item = (value: string, label: string, to: string): NavEntry => ({
+    value,
+    label,
+    to,
+    active: path === to || path.startsWith(to + '/'),
+  });
   return [
-    {
-      value: 'dashboard',
-      label: t('nav.dashboard'),
-      icon: 'dashboard-1',
-      active: route.path.startsWith('/dashboard'),
-      action: () => navigate('/dashboard'),
-    },
-    {
-      value: 'projects',
-      label: t('nav.projects'),
-      icon: 'layers',
-      active: route.path.includes('/projects') && route.query.openTemplate !== '1',
-      action: () => navigate(projectTarget),
-    },
-    {
-      value: 'templates',
-      label: t('template.fromTemplate'),
-      icon: 'gesture-applause',
-      active: route.path.includes('/projects') && route.query.openTemplate === '1',
-      action: () => navigate(projectTarget, { openTemplate: '1' }),
-    },
+    item('dashboard', t('nav.dashboard'), '/dashboard'),
+    item('projects', t('nav.projects'), org ? `${org}/projects` : '/orgs'),
+    ...(org
+      ? [
+          item('members', t('nav.members'), `${org}/members`),
+          item('roles', t('nav.roles'), `${org}/roles`),
+          item('servers', t('settings.serverRegistry.title'), `${org}/servers`),
+          item('orgSettings', t('nav.orgSettings'), `${org}/settings`),
+        ]
+      : []),
   ];
 });
 
-const orgItems = computed(() => {
-  if (!currentOrgId.value) return [];
-  return [
-    {
-      value: 'members',
-      label: t('nav.members'),
-      icon: 'usergroup',
-      active: route.path.includes('/members'),
-      action: () => navigate(`/orgs/${currentOrgId.value}/members`),
-    },
-    {
-      value: 'roles',
-      label: t('nav.roles'),
-      icon: 'secured',
-      active: route.path.includes('/roles'),
-      action: () => navigate(`/orgs/${currentOrgId.value}/roles`),
-    },
-    {
-      value: 'servers',
-      label: t('settings.serverRegistry.title'),
-      icon: 'internet',
-      active: route.path.includes(`/orgs/${currentOrgId.value}/servers`),
-      action: () => navigate(`/orgs/${currentOrgId.value}/servers`),
-    },
-    {
-      value: 'orgSettings',
-      label: t('nav.orgSettings'),
-      icon: 'setting-1',
-      active: route.path.includes(`/orgs/${currentOrgId.value}/settings`),
-      action: () => navigate(`/orgs/${currentOrgId.value}/settings`),
-    },
-  ];
+const activeNavLabel = computed(() => {
+  const active = navItems.value.find((item) => item.active);
+  return active?.children?.find((c) => c.active)?.label ?? active?.label ?? t('workbench.menu');
 });
 
-const systemItems = computed(() => [
+function go(to: string) {
+  navOpen.value = false;
+  navigate(to);
+}
+
+const userOptions = computed(() => [
+  { content: auth.user?.email ?? '', value: 'settings', divider: true },
+  { content: t('nav.orgs'), value: 'orgs' },
+  { content: t('nav.settings'), value: 'settings' },
   {
-    value: 'settings',
-    label: t('nav.settings'),
-    icon: 'setting',
-    active: route.path.startsWith('/settings'),
-    action: () => navigate('/settings'),
+    content: `${t('settings.languageLabel')} · ${currentLocaleLabel.value}`,
+    value: 'locale',
+    divider: true,
   },
+  { content: t('nav.logout'), value: 'logout' },
 ]);
+
+function onUserMenu(value: string) {
+  if (value === 'orgs') navigate('/orgs');
+  if (value === 'settings') navigate('/settings');
+  if (value === 'locale') cycleLocale();
+  if (value === 'logout') handleLogout();
+}
 
 // Org switcher list: root orgs first, then their sub-orgs indented below each parent
 const orgOptions = computed(() => {
@@ -392,20 +356,92 @@ const orgOptions = computed(() => {
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
-onMounted(async () => {
+const workspaceLoaded = ref(false);
+
+async function loadWorkspace() {
   await orgStore.fetchOrgs();
   if (orgStore.currentOrg) {
     await projectStore.fetchProjects(orgStore.currentOrg.id);
     persistentNotifStore.startPolling(orgStore.currentOrg.id);
   }
+  workspaceLoaded.value = true;
   await serverStore.fetchServers();
+}
+
+onMounted(async () => {
   document.addEventListener('click', onDocumentClick, true);
+  document.addEventListener('input', onDocumentInput, true);
+  try {
+    await loadWorkspace();
+    if (pageLost.value) startPage();
+  } catch (error) {
+    // Shown in place of the page.
+    if (!(error instanceof UnreachableError)) throw error;
+  }
 });
 
 onUnmounted(() => {
   persistentNotifStore.stopPolling();
   document.removeEventListener('click', onDocumentClick, true);
+  document.removeEventListener('input', onDocumentInput, true);
 });
+
+// ── Losing the server ────────────────────────────────────────────────────────
+// A page that never got its data would look empty, as if the data were gone, so it
+// makes way for the message. A page that has data, or that somebody typed in,
+// stays as it is with the message above it.
+
+// Getting here may already have failed.
+const pageLost = ref(connection.unreachable);
+const retrying = ref(false);
+let typed = false;
+let loadsBefore = connection.loads;
+
+function onDocumentInput() {
+  typed = true;
+}
+
+function startPage() {
+  pageLost.value = false;
+  typed = false;
+  loadsBefore = connection.loads;
+}
+
+function keepsPage() {
+  if (!workspaceLoaded.value) return false;
+  const editing =
+    String(route.name).startsWith('editor') &&
+    projectStore.openTabs.length > 0 &&
+    projectStore.currentProject?.id === currentProjectId.value;
+  return editing || typed || connection.loads > loadsBefore;
+}
+
+watch(() => route.path, startPage);
+watch(
+  () => connection.failedLoads,
+  () => {
+    if (!keepsPage()) pageLost.value = true;
+  },
+  { flush: 'sync' }
+);
+
+const hasUnsavedEdits = computed(() => projectStore.openTabs.some((tab) => tab.dirty));
+
+async function retry() {
+  retrying.value = true;
+  try {
+    if (!(await ping())) return;
+    if (!auth.user) await auth.fetchMe();
+    await enterWorkspace(route.params);
+    await loadWorkspace();
+    if (projectStore.rulesetsError) await projectStore.fetchRulesets();
+    if (!connection.unreachable) startPage();
+  } catch (error: any) {
+    if (!(error instanceof UnreachableError)) MessagePlugin.error(error.message);
+  } finally {
+    retrying.value = false;
+  }
+}
 
 watch(currentOrgId, async (id) => {
   if (id) {
@@ -433,6 +469,9 @@ function cycleLocale() {
   const index = locales.indexOf(currentLocale.value);
   setLocale(locales[(index + 1) % locales.length]);
 }
+
+// The palette listens to both keys; this is the one people expect on their system.
+const SEARCH_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
 
 function triggerGlobalCommandPalette() {
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
@@ -468,106 +507,68 @@ async function handleCreateOrg() {
 
 <template>
   <div class="app-shell">
-    <aside class="sidebar">
-      <div class="sidebar__brand">
-        <div class="sidebar__logo" aria-hidden="true">
-          <img :src="platformLogo" alt="" class="sidebar__logo-image" />
-        </div>
-        <div class="sidebar__brand-copy">
-          <strong>Ordo</strong>
-          <span>Studio</span>
-        </div>
-      </div>
-
-      <div class="sidebar__org">
-        <div class="sidebar__section-label">{{ t('shell.currentOrg') }}</div>
-        <div class="sidebar__org-name">{{ orgStore.currentOrg?.name ?? t('shell.noOrg') }}</div>
-      </div>
-
-      <section class="sidebar__section">
-        <div class="sidebar__section-label">{{ t('shell.workspace') }}</div>
-        <button
-          v-for="item in workspaceItems"
-          :key="item.value"
-          class="sidebar-link"
-          :class="{ 'is-active': item.active }"
-          @click="item.action"
-        >
-          <t-icon :name="item.icon" />
-          <span>{{ item.label }}</span>
-        </button>
-      </section>
-
-      <section v-if="orgItems.length" class="sidebar__section">
-        <div class="sidebar__section-label">{{ t('shell.orgContext') }}</div>
-        <button
-          v-for="item in orgItems"
-          :key="item.value"
-          class="sidebar-link"
-          :class="{ 'is-active': item.active }"
-          @click="item.action"
-        >
-          <t-icon :name="item.icon" />
-          <span>{{ item.label }}</span>
-        </button>
-      </section>
-
-      <section class="sidebar__section sidebar__section--grow">
-        <div class="sidebar__section-label">{{ t('shell.system') }}</div>
-        <button
-          v-for="item in systemItems"
-          :key="item.value"
-          class="sidebar-link"
-          :class="{ 'is-active': item.active }"
-          @click="item.action"
-        >
-          <t-icon :name="item.icon" />
-          <span>{{ item.label }}</span>
-        </button>
-      </section>
-
-      <div class="sidebar__footer">
-        <button class="sidebar-link" @click="cycleLocale">
-          <span class="sidebar-link__badge">{{ currentLocaleLabel }}</span>
-          <span>{{ t('settings.languageLabel') }}</span>
-        </button>
-
-        <t-dropdown
-          :options="[{ content: t('nav.logout'), value: 'logout', prefixIcon: 'logout' }]"
-          placement="right-bottom"
-          trigger="click"
-          @click="handleLogout"
-        >
-          <div class="sidebar-user">
-            <div class="sidebar-user__avatar">
-              {{ auth.user?.display_name?.[0]?.toUpperCase() ?? '?' }}
-            </div>
-            <div class="sidebar-user__copy">
-              <strong>{{ auth.user?.display_name ?? t('nav.userMenu') }}</strong>
-              <span>{{ auth.user?.email }}</span>
-            </div>
-          </div>
-        </t-dropdown>
-      </div>
-    </aside>
-
     <section class="main-shell">
       <header class="topbar">
-        <div class="topbar__title">
-          <h1>{{ pageInfo.title }}</h1>
-          <p>{{ pageInfo.subtitle }}</p>
-        </div>
+        <button
+          class="topbar__brand"
+          :aria-label="t('nav.dashboard')"
+          @click="navigate('/dashboard')"
+        >
+          <img :src="platformLogo" alt="" />
+          <strong>Ordo</strong>
+        </button>
+        <button
+          class="topbar__menu"
+          :aria-expanded="navOpen"
+          :aria-label="t('workbench.menu')"
+          @click="navOpen = !navOpen"
+        >
+          <t-icon :name="navOpen ? 'close' : 'view-list'" size="16px" />
+          <span>{{ activeNavLabel }}</span>
+        </button>
+        <nav class="topbar__nav" :class="{ 'is-open': navOpen }" :aria-label="t('workbench.menu')">
+          <template v-for="item in navItems" :key="item.value">
+            <button
+              v-if="!item.children"
+              class="nav-item"
+              :class="{ 'is-active': item.active }"
+              :aria-current="item.active ? 'page' : undefined"
+              @click="go(item.to!)"
+            >
+              <t-icon class="nav-item__icon" :name="NAV_ICONS[item.value]" size="14px" />
+              {{ item.label }}
+            </button>
+            <t-dropdown
+              v-else
+              trigger="click"
+              :options="
+                item.children.map((c) => ({ content: c.label, value: c.to, active: c.active }))
+              "
+              @click="(o: any) => go(o.value)"
+            >
+              <button class="nav-item" :class="{ 'is-active': item.active }">
+                <t-icon class="nav-item__icon" :name="NAV_ICONS[item.value]" size="14px" />
+                {{ item.children.find((c) => c.active)?.label ?? item.label }}
+                <t-icon name="chevron-down" size="12px" />
+              </button>
+            </t-dropdown>
+          </template>
+        </nav>
 
         <div class="topbar__actions">
           <!-- Search -->
           <button class="command-trigger" @click="triggerGlobalCommandPalette">
             <t-icon name="search" />
-            <span>{{ t('shell.searchPlaceholder') }}</span>
-            <kbd>{{ t('shell.searchShortcut') }}</kbd>
+            <span>{{ t('workbench.search') }}</span>
+            <kbd>{{ SEARCH_SHORTCUT }}</kbd>
           </button>
 
           <!-- Org switcher -->
-          <div ref="orgSwitcherRef" class="topbar-pill-wrap">
+          <div
+            v-if="workspaceLoaded || orgStore.currentOrg"
+            ref="orgSwitcherRef"
+            class="topbar-pill-wrap topbar__org"
+          >
             <button
               class="topbar-pill topbar-pill--org"
               :class="{ 'is-open': orgSwitcherOpen }"
@@ -662,7 +663,7 @@ async function handleCreateOrg() {
           </div>
 
           <!-- ── Server health indicator ── -->
-          <div v-if="currentProject" ref="healthRef" class="topbar-pill-wrap">
+          <div v-if="currentProject" ref="healthRef" class="topbar-pill-wrap topbar__engine">
             <button
               class="topbar-pill"
               :class="{ 'is-open': healthOpen }"
@@ -779,11 +780,30 @@ async function handleCreateOrg() {
               </div>
             </div>
           </div>
+          <t-dropdown
+            trigger="click"
+            placement="bottom-right"
+            :max-column-width="280"
+            :options="userOptions"
+            @click="(o: any) => onUserMenu(o.value)"
+          >
+            <button class="avatar" :aria-label="t('nav.userMenu')">
+              {{ auth.user?.display_name?.[0]?.toUpperCase() ?? '?' }}
+            </button>
+          </t-dropdown>
         </div>
       </header>
 
+      <div v-if="connection.unreachable && !pageLost" class="connection-bar" role="alert">
+        <t-icon name="error-circle" size="14px" />
+        <strong>{{ t('connection.unreachable') }}</strong>
+        <span v-if="hasUnsavedEdits">{{ t('connection.editsKept') }}</span>
+        <button :disabled="retrying" @click="retry">{{ t('connection.retry') }}</button>
+      </div>
+
       <main class="app-content">
-        <RouterView v-slot="{ Component }">
+        <ConnectionLost v-if="pageLost" :retrying="retrying" @retry="retry" />
+        <RouterView v-else v-slot="{ Component }">
           <Transition name="page-fade" mode="out-in">
             <component :is="Component" :key="viewKey" />
           </Transition>
@@ -819,296 +839,155 @@ async function handleCreateOrg() {
 <style scoped>
 .app-shell {
   height: 100vh;
-  display: grid;
-  grid-template-columns: 244px minmax(0, 1fr);
+  height: 100dvh;
   background: var(--ordo-bg-app);
   color: var(--ordo-text-primary);
   overflow: hidden;
 }
 
-/* ── Sidebar ────────────────────────────────────────────────────────────────── */
-
-.sidebar {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
-  padding: 18px 14px;
-  border-right: 1px solid var(--ordo-sidebar-border);
-  background: var(--ordo-sidebar-bg);
-}
-
-.sidebar__brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 0 10px;
-}
-
-.sidebar__logo {
-  width: 28px;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.sidebar__logo-image {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: contain;
-}
-
-.sidebar__brand-copy {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.1;
-}
-
-.sidebar__brand-copy strong {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.sidebar__brand-copy span {
-  font-size: 12px;
-  color: var(--ordo-text-secondary);
-}
-
-.sidebar__org {
-  margin-top: 18px;
-  padding: 12px 10px;
-  border: 1px solid var(--ordo-sidebar-org-border);
-  border-radius: 10px;
-  background: var(--ordo-sidebar-org-bg);
-}
-
-.sidebar__org-name {
-  margin-top: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ordo-text-primary);
-}
-
-.sidebar__section {
-  margin-top: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.sidebar__section--grow {
-  flex: 1;
-}
-
-.sidebar__section-label {
-  padding: 0 10px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ordo-text-tertiary);
-}
-
-.sidebar-link {
-  width: 100%;
-  min-height: 36px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-align: left;
-  cursor: pointer;
-  color: var(--ordo-text-secondary);
-  background: transparent;
-  transition:
-    background 0.12s ease,
-    color 0.12s ease;
-}
-
-.sidebar-link:hover {
-  color: var(--ordo-text-primary);
-  background: var(--ordo-sidebar-hover-bg);
-}
-
-.sidebar-link.is-active {
-  color: var(--ordo-text-primary);
-  font-weight: 600;
-  background: var(--ordo-bg-panel);
-  border-color: var(--ordo-border-color);
-}
-
-.sidebar-link :deep(.t-icon) {
-  font-size: 15px;
-  color: var(--ordo-text-tertiary);
-}
-
-.sidebar-link.is-active :deep(.t-icon) {
-  color: var(--ordo-text-primary);
-}
-
-.sidebar-link__badge {
-  min-width: 26px;
-  height: 20px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--ordo-text-secondary);
-  background: var(--ordo-bg-item-hover);
-}
-
-.sidebar__footer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--ordo-sidebar-footer-border);
-}
-
-.sidebar-user {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 0.12s ease;
-}
-
-.sidebar-user:hover {
-  background: var(--ordo-sidebar-hover-bg);
-}
-
-.sidebar-user__avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--ordo-text-primary);
-  background: var(--ordo-bg-item-hover);
-}
-
-.sidebar-user__copy {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.sidebar-user__copy strong {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ordo-text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sidebar-user__copy span {
-  font-size: 11px;
-  color: var(--ordo-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* ── Main shell ─────────────────────────────────────────────────────────────── */
-
 .main-shell {
+  height: 100%;
   min-width: 0;
-  min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
+
+/* ── Top bar: the only navigation row ───────────────────────────────────────── */
 
 .topbar {
   position: relative;
   z-index: 999;
-  min-height: 64px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--ordo-border-color);
-  background: color-mix(in srgb, var(--ordo-bg-app) 92%, transparent);
-  backdrop-filter: blur(6px);
+  flex-shrink: 0;
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--ordo-topbar-border);
+  background: var(--ordo-bg-topbar);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 20px;
+  gap: 8px;
 }
 
-.topbar__title {
-  min-width: 0;
+.topbar button {
+  font-family: inherit;
 }
 
-.topbar__title h1 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+.topbar__brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 4px;
+  border: 0;
+  background: none;
   color: var(--ordo-text-primary);
+  cursor: pointer;
 }
 
-.topbar__title p {
-  margin: 4px 0 0;
-  font-size: 12px;
+.topbar__brand img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+.topbar__brand strong {
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+
+.topbar__nav {
+  display: flex;
+  align-self: stretch;
+  gap: 2px;
+}
+
+.nav-item {
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--ordo-text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nav-item__icon {
+  margin-right: 2px;
+  color: var(--ordo-text-tertiary);
+}
+
+.nav-item:hover {
+  color: var(--ordo-text-primary);
+  background: var(--ordo-hover-bg);
+}
+
+.nav-item.is-active {
+  color: var(--ordo-accent);
+  border-bottom-color: var(--ordo-accent);
+}
+
+.nav-item.is-active .nav-item__icon {
+  color: inherit;
+}
+
+.topbar button:focus-visible {
+  outline: 2px solid var(--ordo-accent);
+  outline-offset: -2px;
+}
+
+.topbar__menu {
+  display: none;
 }
 
 .topbar__actions {
+  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
+  gap: 6px;
+  min-width: 0;
 }
 
-/* Search */
 .command-trigger {
-  min-width: 280px;
-  height: 36px;
-  padding: 0 12px;
+  height: 32px;
+  padding: 0 8px;
   border: 1px solid var(--ordo-border-color);
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-md);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   background: var(--ordo-bg-panel);
   color: var(--ordo-text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
-  transition: border-color 0.12s;
 }
 
 .command-trigger:hover {
-  border-color: var(--ordo-border-color);
-}
-
-.command-trigger span {
-  flex: 1;
-  text-align: left;
-  font-size: 13px;
+  border-color: var(--ordo-accent);
 }
 
 .command-trigger kbd {
-  min-width: 44px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--ordo-border-color);
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font: inherit;
   font-size: 11px;
-  font-weight: 500;
   color: var(--ordo-text-tertiary);
-  background: var(--ordo-bg-app);
+}
+
+.avatar {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ordo-bg-avatar);
+  color: var(--ordo-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 /* ── Pill buttons + dropdowns ───────────────────────────────────────────────── */
@@ -1119,17 +998,17 @@ async function handleCreateOrg() {
 }
 
 .topbar-pill {
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--ordo-border-color);
-  border-radius: 10px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--ordo-radius-md);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
   font-weight: 500;
   color: var(--ordo-text-primary);
-  background: var(--ordo-bg-panel);
+  background: none;
   cursor: pointer;
   transition:
     border-color 0.12s,
@@ -1138,32 +1017,23 @@ async function handleCreateOrg() {
   white-space: nowrap;
 }
 
-.topbar-pill--org {
-  min-width: 210px;
-}
-
 .topbar-pill:hover {
   border-color: var(--ordo-border-color);
   color: var(--ordo-text-primary);
 }
 
 .topbar-pill.is-open {
-  border-color: var(--ordo-border-focus);
-  background: var(--ordo-accent-bg);
-  color: var(--ordo-accent);
+  border-color: var(--ordo-border-color);
+  background: var(--ordo-bg-panel);
 }
 
 .topbar-pill--icon {
-  padding: 0 10px;
+  padding: 0 8px;
   position: relative;
 }
 
-.topbar-pill--icon.has-unread {
-  border-color: #f0a830;
-}
-
 .topbar-pill__text {
-  max-width: 140px;
+  max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1186,11 +1056,9 @@ async function handleCreateOrg() {
   z-index: 900;
   min-width: 220px;
   border: 1px solid var(--ordo-border-color);
-  border-radius: 12px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-panel);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.1),
-    0 2px 6px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--ordo-shadow-md);
   overflow: hidden;
 }
 
@@ -1294,7 +1162,7 @@ async function handleCreateOrg() {
   min-height: 34px;
   padding: 0 10px;
   border: 1px dashed var(--ordo-border-color);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-app);
   display: flex;
   align-items: center;
@@ -1352,7 +1220,7 @@ async function handleCreateOrg() {
 }
 
 .health-url {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 11px;
   color: var(--ordo-text-secondary);
   word-break: break-all;
@@ -1388,13 +1256,13 @@ async function handleCreateOrg() {
 
 .notif-badge {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 0;
+  right: -2px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: #f53f3f;
+  background: var(--ordo-error);
   color: var(--ordo-text-inverse);
   font-size: 10px;
   font-weight: 700;
@@ -1470,20 +1338,20 @@ async function handleCreateOrg() {
 }
 
 .notif-icon--success {
-  background: #e8f8ef;
-  color: #00a854;
+  background: var(--ordo-success-bg);
+  color: var(--ordo-success);
 }
 .notif-icon--error {
-  background: #fff1f0;
-  color: #f53f3f;
+  background: var(--ordo-error-bg);
+  color: var(--ordo-error);
 }
 .notif-icon--warning {
-  background: #fff8e8;
-  color: #e8a805;
+  background: var(--ordo-warning-bg);
+  color: var(--ordo-warning);
 }
 .notif-icon--info {
-  background: #edf4ff;
-  color: #3065a4;
+  background: var(--ordo-accent-bg);
+  color: var(--ordo-accent);
 }
 
 .notif-content {
@@ -1512,6 +1380,37 @@ async function handleCreateOrg() {
   color: var(--ordo-text-tertiary);
 }
 
+/* ── Connection message above a page that keeps its content ─────────────────── */
+
+.connection-bar {
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--ordo-border-color);
+  background: var(--ordo-warning-bg);
+  color: var(--ordo-warning);
+  font-size: 13px;
+}
+
+.connection-bar button {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--ordo-control-border);
+  border-radius: var(--ordo-radius-md);
+  background: var(--ordo-bg-panel);
+  color: var(--ordo-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.connection-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* ── App content ─────────────────────────────────────────────────────────────── */
 
 .app-content {
@@ -1530,38 +1429,109 @@ async function handleCreateOrg() {
   opacity: 0;
 }
 
-@media (max-width: 1120px) {
-  .topbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .topbar__actions {
-    flex-wrap: wrap;
-  }
-
-  .command-trigger {
-    min-width: 0;
-    flex: 1;
+@media (max-width: 1320px) {
+  .command-trigger span,
+  .command-trigger kbd {
+    display: none;
   }
 }
 
-@media (max-width: 900px) {
-  .app-shell {
-    height: auto;
-    grid-template-columns: 1fr;
-    overflow: visible;
+@media (min-width: 1081px) and (max-width: 1320px) {
+  .nav-item__icon {
+    display: none;
+  }
+}
+
+/* Below this width the bar keeps identity, search and alerts; pages move into one menu. */
+@media (max-width: 1080px) {
+  .topbar__brand strong {
+    display: none;
   }
 
-  .sidebar {
-    min-height: auto;
-    border-right: none;
-    border-bottom: 1px solid var(--ordo-sidebar-border);
+  .topbar__menu {
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--ordo-border-color);
+    border-radius: var(--ordo-radius-md);
+    background: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ordo-text-primary);
+    white-space: nowrap;
+    min-width: 0;
   }
 
-  .main-shell,
-  .app-content {
-    overflow: visible;
+  .topbar__menu span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar__actions {
+    flex-shrink: 0;
+  }
+
+  .topbar__brand {
+    flex-shrink: 0;
+  }
+
+  .topbar__nav {
+    display: none;
+  }
+
+  .topbar__nav.is-open {
+    position: absolute;
+    top: 44px;
+    left: 0;
+    right: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    padding: 8px;
+    border-bottom: 1px solid var(--ordo-border-color);
+    background: var(--ordo-bg-topbar);
+    box-shadow: var(--ordo-shadow-md);
+  }
+
+  .topbar__nav.is-open .nav-item {
+    width: 100%;
+    height: 44px;
+    border: 0;
+    border-radius: var(--ordo-radius-md);
+    font-size: 14px;
+  }
+
+  .topbar__nav.is-open .nav-item.is-active {
+    background: var(--ordo-accent-bg);
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .topbar__actions {
+    gap: 0;
+  }
+
+  .topbar__org,
+  .topbar__engine {
+    display: none;
+  }
+
+  .topbar-pill__text {
+    max-width: 84px;
+  }
+
+  .topbar-dropdown {
+    position: fixed;
+    top: 48px;
+    left: 8px;
+    right: 8px;
+    width: auto;
   }
 }
 </style>

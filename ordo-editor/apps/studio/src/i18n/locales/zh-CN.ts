@@ -26,6 +26,9 @@ export default {
     addContext: '加文件到上下文',
   },
   common: {
+    name: '名称',
+    description: '描述',
+    other: '其他',
     loading: '加载中...',
     save: '保存',
     cancel: '取消',
@@ -1512,6 +1515,9 @@ export default {
       waitSeconds: '等待秒数',
     },
     historyActionMap: {
+      setup_dependency_missing: '前置数据缺失',
+      rollback_aborted: '回退中止',
+      rollback_publish_failed: '回退下发失败',
       execution_requested: '发起执行',
       execution_completed: '执行完成',
       execution_failed: '执行失败',
@@ -1570,6 +1576,7 @@ export default {
       failed: '失败',
     },
     instanceStatusMap: {
+      skipped: '已跳过',
       pending: '待执行',
       waiting_batch: '等待批次',
       scheduled: '已计划',
@@ -1593,7 +1600,11 @@ export default {
       hideEventLog: '收起事件日志',
     },
   },
+  step: {
+    subRule: '子规则',
+  },
   rbac: {
+    noPermissions: '没有权限',
     title: '角色与权限',
     roleName: '角色名称',
     roleNameRequired: '请输入角色名称',

@@ -26,6 +26,9 @@ export default {
     addContext: 'Add file to context',
   },
   common: {
+    name: 'Name',
+    description: 'Description',
+    other: 'Other',
     loading: 'Loading...',
     save: 'Save',
     cancel: 'Cancel',
@@ -1558,6 +1561,9 @@ export default {
       waitSeconds: 'Wait seconds',
     },
     historyActionMap: {
+      setup_dependency_missing: 'Required data missing',
+      rollback_aborted: 'Rollback aborted',
+      rollback_publish_failed: 'Sending rollback failed',
       execution_requested: 'Execution requested',
       execution_completed: 'Execution completed',
       execution_failed: 'Execution failed',
@@ -1616,6 +1622,7 @@ export default {
       failed: 'Failed',
     },
     instanceStatusMap: {
+      skipped: 'Skipped',
       pending: 'Pending',
       waiting_batch: 'Waiting for batch',
       scheduled: 'Scheduled',
@@ -1639,7 +1646,11 @@ export default {
       hideEventLog: 'Hide event log',
     },
   },
+  step: {
+    subRule: 'Sub-rule',
+  },
   rbac: {
+    noPermissions: 'No permissions',
     title: 'Roles & Permissions',
     roleName: 'Role Name',
     roleNameRequired: 'Please enter a role name',

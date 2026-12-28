@@ -1,10 +1,27 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Ordo Studio</title>
+    <script>
+      // Before anything is painted, or a dark page flashes light while it loads.
+      // stores/preferences.ts takes over from here; theme.test.ts keeps the two alike.
+      (function () {
+        var theme = 'light';
+        try {
+          theme = localStorage.getItem('ordo_theme') || theme;
+        } catch (e) {}
+        if (theme === 'system') {
+          theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        var root = document.documentElement;
+        root.setAttribute('data-theme', theme);
+        root.setAttribute('theme-mode', theme);
+        root.style.colorScheme = theme;
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

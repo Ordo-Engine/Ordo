@@ -3,12 +3,15 @@ import { onMounted, onBeforeUnmount, computed, provide, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/stores/auth';
+import { usePreferencesStore } from '@/stores/preferences';
 import { useProjectStore } from '@/stores/project';
 import { LOCALE_KEY, type Lang } from '@ordo-engine/editor-vue';
 import CommandPalette from '@/components/CommandPalette.vue';
 
 const auth = useAuthStore();
 const projectStore = useProjectStore();
+// Keeps following the system theme on every page, not only once Settings was opened.
+usePreferencesStore();
 const { t, locale } = useI18n();
 
 // The first navigation waits for the workspace, so say that it is loading.

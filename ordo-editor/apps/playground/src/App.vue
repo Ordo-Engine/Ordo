@@ -53,6 +53,7 @@ import {
   convertToEngineFormat,
   downloadFile,
   downloadBinaryFile,
+  isSupportedHitPolicy,
   type ExecutionOptions,
   type RuleSet,
   type SchemaField,
@@ -197,6 +198,14 @@ function create(table: boolean) {
 function save() {
   const name = editName.value.trim();
   if (!name) return;
+  if (active.value.decisionTable && !isSupportedHitPolicy(active.value.decisionTable.hitPolicy)) {
+    modalError.value = t(
+      '没有保存：这里的决策表只支持“首次匹配”，请先改命中策略。',
+      'Not saved: tables here only support First Match. Change the hit policy first.',
+      '沒有儲存：這裡的決策表只支援「首次匹配」，請先改命中策略。'
+    );
+    return;
+  }
   try {
     api.save(name.replace(/\.ordo$/i, '') + '.ordo');
     dismiss();

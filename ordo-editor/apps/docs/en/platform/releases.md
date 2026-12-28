@@ -6,6 +6,8 @@ Edits never go straight to an engine. They are saved as a draft, and a release s
 
 Saving in Studio, or `ordo push` from the CLI, updates the ruleset's draft. Each save carries the sequence number it started from. If someone else saved in between, the save is rejected with `409 Conflict`, and Studio (or `ordo pull`) brings in the newer draft first. Nothing is overwritten by accident.
 
+A released version number stays with that release. When a draft still has the number that is live, saving in Studio moves it to the next free one, such as `1.0.0` to `1.0.1`. A higher number that you typed is kept. Restoring a released version from the history works the same way: its content becomes a draft with the next free number.
+
 You can try a draft on sample input before it is released. See [Studio](./studio#try-a-run).
 
 Every release adds an entry to the ruleset's history, with the author and a snapshot. Studio shows the diff between any two entries.
@@ -21,7 +23,7 @@ Release policies decide who must approve. A policy applies to a project or an en
 - how the release rolls out: all at once, in fixed-size batches, in percentage batches, or in batches on a timer,
 - when to pause (error rate, metric breach) and whether to roll back automatically when instances fail.
 
-Approvers see pending requests in their notifications. They approve or reject, with a reason.
+Everyone on the approver list is notified and can approve or reject, with a reason. The request is approved as soon as enough different people have approved it, whoever they are, and then leaves the others' to-do list. One rejection ends it.
 
 ## Running a release
 

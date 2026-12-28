@@ -400,6 +400,10 @@ export default {
     versionRequired: 'Set a version before saving',
     versionBumpRequired:
       'Version {version} is already published. Bump the version before saving more edits.',
+    versionBumpOnSave: 'Saving moves on from live {version}',
+    saveSuccessVersion: 'Saved as version {version}',
+    hitPolicyUnsupported:
+      'Not saved: decision tables here only support First Match, and this one uses "{policy}". Change it first.',
     publishedVersionTag: 'Published {version}',
     noPermission: 'You do not have edit permission',
     closeConfirm: 'Unsaved Changes',
@@ -688,7 +692,7 @@ export default {
       'Are you sure you want to roll back "{name}" to version #{seq}? This will overwrite the current version.',
     rollbackConfirmBtn: 'Confirm Rollback',
     rollbackCancel: 'Cancel',
-    rollbackSuccess: 'Rolled back to version #{seq}',
+    rollbackSuccess: 'Restored version #{seq} as draft {version}',
     rollbackFailed: 'Rollback failed',
     loadFailed: 'Failed to load version history',
     loadError: 'Load failed',

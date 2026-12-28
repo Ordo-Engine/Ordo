@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
+import { ref, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import { isSupportedHitPolicy } from '@ordo-engine/editor-core';
 import { useAuthStore } from '@/stores/auth';
 import { useOrgStore } from '@/stores/org';
 import { useProjectStore } from '@/stores/project';
@@ -15,6 +16,7 @@ import { rulesetHistoryApi, subRuleApi } from '@/api/platform-client';
 import DraftConflictDialog from '@/components/project/DraftConflictDialog.vue';
 import { materializeConceptsForExecution } from '@/utils/concepts';
 import { normalizeRuleset, stripRuntimeGeneratedArtifacts } from '@/utils/ruleset';
+import { redoIndex, rulesetContentKey, savedDraftIndex, undoIndex } from '@/utils/ruleset-history';
 import { getCurrentVersionDisplay, stripVersionSuffix } from '@/utils/ruleset-version';
 import type {
   AppendRulesetHistoryEntry,
@@ -89,6 +91,7 @@ function switchToTab(name: string) {
 
 // ── Local history (per-tab, PS-style) ────────────────────────────────────────
 interface TabHistoryState {
+  /** Oldest first. */
   entries: RulesetHistoryEntry[];
   currentIndex: number;
   loaded: boolean;
@@ -106,40 +109,6 @@ const editHistoryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function cloneRuleset(ruleset: RuleSet): RuleSet {
   return JSON.parse(JSON.stringify(ruleset));
-}
-
-function serializeRuleset(ruleset: RuleSet): string {
-  return JSON.stringify(ruleset);
-}
-
-// Dirty tracking ignores what only the editor writes on its own (node positions
-// from auto-layout, edge style / layout direction, document timestamps, empty
-// groups) and key order, so just opening a ruleset in flow mode doesn't mark it
-// unsaved.
-function normalizeForDirtyCheck(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(normalizeForDirtyCheck);
-  if (!value || typeof value !== 'object') return value;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value).sort()) {
-    if (key === 'position' || key === 'createdAt' || key === 'updatedAt') continue;
-    if (key.startsWith('_flow')) continue;
-    const normalized = normalizeForDirtyCheck((value as Record<string, unknown>)[key]);
-    // An empty list/object and a missing key mean the same thing here.
-    if (normalized === undefined) continue;
-    if (normalized && typeof normalized === 'object' && Object.keys(normalized).length === 0) {
-      continue;
-    }
-    out[key] = normalized;
-  }
-  return out;
-}
-
-function serializeForDirtyCheck(ruleset: RuleSet): string {
-  return JSON.stringify(normalizeForDirtyCheck(ruleset));
-}
-
-function isSameRuleset(a: RuleSet, b: RuleSet): boolean {
-  return serializeRuleset(a) === serializeRuleset(b);
 }
 
 function getHistoryState(name: string): TabHistoryState {
@@ -163,12 +132,15 @@ const activeHistoryState = computed(() => {
 
 const activeHistoryEntries = computed(() => activeHistoryState.value?.entries ?? []);
 const activeHistoryIndex = computed(() => activeHistoryState.value?.currentIndex ?? -1);
-const canUndoHistory = computed(() => (activeHistoryState.value?.currentIndex ?? 0) > 0);
-const canRedoHistory = computed(() => {
-  const state = activeHistoryState.value;
-  if (!state) return false;
-  return state.currentIndex < state.entries.length - 1;
-});
+// Snapshots are never edited in place, so tracking every field of them is wasted.
+const undoTarget = computed(() =>
+  undoIndex(toRaw(activeHistoryEntries.value), activeHistoryIndex.value)
+);
+const redoTarget = computed(() =>
+  redoIndex(toRaw(activeHistoryEntries.value), activeHistoryIndex.value)
+);
+const canUndoHistory = computed(() => undoTarget.value !== -1);
+const canRedoHistory = computed(() => redoTarget.value !== -1);
 
 function createHistoryEntry(
   rulesetName: string,
@@ -211,7 +183,7 @@ function syncDecisionTableFromRuleset(name: string, ruleset: RuleSet) {
 function updateRulesetState(name: string, ruleset: RuleSet) {
   const snapshot = cloneRuleset(ruleset);
   const savedSnapshot = savedRulesetSnapshots.get(name);
-  const dirty = savedSnapshot ? savedSnapshot !== serializeForDirtyCheck(snapshot) : true;
+  const dirty = savedSnapshot ? savedSnapshot !== rulesetContentKey(snapshot) : true;
   projectStore.setTabRuleset(name, snapshot, dirty);
   syncDecisionTableFromRuleset(name, snapshot);
 }
@@ -339,7 +311,7 @@ function pushHistoryEntry(
   if (
     source === 'edit' &&
     currentEntry?.snapshot &&
-    isSameRuleset(currentEntry.snapshot, ruleset)
+    rulesetContentKey(currentEntry.snapshot) === rulesetContentKey(ruleset)
   ) {
     return;
   }
@@ -370,16 +342,17 @@ function applyHistoryIndex(name: string, index: number) {
 
 function undoHistory() {
   const tab = projectStore.activeTab;
-  if (!tab || !canUndoHistory.value) return;
+  if (!tab) return;
+  // The last keystrokes may not be a step yet.
   flushPendingEditHistory(tab.name);
-  applyHistoryIndex(tab.name, activeHistoryIndex.value - 1);
+  if (canUndoHistory.value) applyHistoryIndex(tab.name, undoTarget.value);
 }
 
 function redoHistory() {
   const tab = projectStore.activeTab;
-  if (!tab || !canRedoHistory.value) return;
+  if (!tab) return;
   flushPendingEditHistory(tab.name);
-  applyHistoryIndex(tab.name, activeHistoryIndex.value + 1);
+  if (canRedoHistory.value) applyHistoryIndex(tab.name, redoTarget.value);
 }
 
 function restoreHistory(index: number) {
@@ -391,7 +364,7 @@ function restoreHistory(index: number) {
   const entry = state.entries[index];
   if (!entry) return;
 
-  if (isSameRuleset(tab.ruleset, entry.snapshot)) {
+  if (rulesetContentKey(tab.ruleset) === rulesetContentKey(entry.snapshot)) {
     state.currentIndex = index;
     return;
   }
@@ -434,6 +407,7 @@ async function ensureHistoryLoaded(name: string, ruleset: RuleSet) {
 
   state.loading = true;
   const currentSnapshot = cloneRuleset(ruleset);
+  const unsaved = projectStore.openTabs.find((item) => item.name === name)?.dirty;
   const loadedEntries: RulesetHistoryEntry[] = [];
 
   try {
@@ -443,33 +417,40 @@ async function ensureHistoryLoaded(name: string, ruleset: RuleSet) {
         projectStore.currentProject.id,
         name
       );
-      loadedEntries.push(
-        ...response.entries.map((entry) => ({
-          ...entry,
-          snapshot: cloneRuleset(entry.snapshot),
-        }))
-      );
+      // The API lists the newest entry first.
+      for (const entry of [...response.entries].reverse()) {
+        loadedEntries.push({ ...entry, snapshot: normalizeRuleset(entry.snapshot, name) });
+      }
     }
   } catch (error) {
     console.error('[history] failed to load ruleset history:', error);
   }
 
-  if (
-    loadedEntries.length === 0 ||
-    !isSameRuleset(loadedEntries[loadedEntries.length - 1].snapshot, currentSnapshot)
-  ) {
+  // Undo starts from the saved draft: what came before it is one step back at a
+  // time, and edits that were never saved are ahead of it, to redo.
+  let currentIndex = savedDraftIndex(loadedEntries, currentSnapshot);
+  if (currentIndex === -1) {
     loadedEntries.push(
       createHistoryEntry(name, currentSnapshot, t('historyPanel.actionOpenCurrent'), 'sync')
     );
+    currentIndex = loadedEntries.length - 1;
   }
 
-  state.entries = loadedEntries;
-  state.currentIndex = loadedEntries.length - 1;
+  // Edits made while the history was loading come after the draft.
+  if (state.entries.length > 0) {
+    state.entries = [...loadedEntries.slice(0, currentIndex + 1), ...state.entries];
+    state.currentIndex = state.entries.length - 1;
+  } else {
+    state.entries = loadedEntries;
+    state.currentIndex = currentIndex;
+  }
   state.loaded = true;
   state.loading = false;
   state.syncing = false;
 
-  savedRulesetSnapshots.set(name, serializeForDirtyCheck(currentSnapshot));
+  // A tab can come back with edits that were never saved. Those are not the
+  // content to compare against: it stays unsaved until the next save.
+  if (!unsaved) savedRulesetSnapshots.set(name, rulesetContentKey(currentSnapshot));
 }
 
 // ── Execution panel ──────────────────────────────────────────────────────────
@@ -1573,7 +1554,7 @@ watch(
   () => [
     showExecution.value,
     projectStore.activeTabName,
-    projectStore.activeTab ? serializeRuleset(projectStore.activeTab.ruleset) : '',
+    projectStore.activeTab ? JSON.stringify(projectStore.activeTab.ruleset) : '',
   ],
   ([visible]) => {
     if (visible) void hydrateActiveExecutionSubRules();
@@ -2006,12 +1987,13 @@ function handleTableChange(table: DecisionTable) {
   if (!tab) return;
   decisionTables.value[tab.name] = table;
 
-  const result = compileTableToSteps(table);
+  // A table with an unsupported hit policy can be edited but has no steps to run.
+  // Saving refuses it, so the steps left from before never reach the server.
+  const compiled = isSupportedHitPolicy(table.hitPolicy) ? compileTableToSteps(table) : {};
 
   const nextRuleset: RuleSet = {
     ...tab.ruleset,
-    steps: result.steps,
-    startStepId: result.startStepId,
+    ...compiled,
     config: {
       ...tab.ruleset.config,
       metadata: {
@@ -2198,8 +2180,7 @@ function applyRulesetChange(ruleset: RuleSet, actionOverride?: string) {
   const action = actionOverride ?? buildHistoryAction(tab.ruleset, normalizedRuleset);
   // Auto-layout and canvas preferences aren't edits worth an undo step.
   const layoutOnly =
-    !actionOverride &&
-    serializeForDirtyCheck(tab.ruleset) === serializeForDirtyCheck(normalizedRuleset);
+    !actionOverride && rulesetContentKey(tab.ruleset) === rulesetContentKey(normalizedRuleset);
   updateRulesetState(tab.name, normalizedRuleset);
   if (!layoutOnly) scheduleEditHistoryEntry(tab.name, normalizedRuleset, action);
 
@@ -2620,15 +2601,9 @@ async function handleSave(name: string) {
   const tab = projectStore.openTabs.find((item) => item.name === name);
   if (!tab) return;
 
-  const nextVersion = stripVersionSuffix(tab.ruleset.config.version);
-  const meta = projectStore.draftMetas.find((item) => item.name === name) ?? null;
-  const publishedVersion = stripVersionSuffix(meta?.published_version);
-  if (!nextVersion) {
+  const version = stripVersionSuffix(tab.ruleset.config.version);
+  if (!version) {
     MessagePlugin.warning(t('editor.versionRequired'));
-    return;
-  }
-  if (publishedVersion && publishedVersion === nextVersion) {
-    MessagePlugin.warning(t('editor.versionBumpRequired', { version: publishedVersion }));
     return;
   }
   saving.value = true;
@@ -2651,7 +2626,7 @@ async function handleSave(name: string) {
     }
     const tab = projectStore.openTabs.find((item) => item.name === name);
     if (tab) {
-      savedRulesetSnapshots.set(name, serializeForDirtyCheck(tab.ruleset));
+      savedRulesetSnapshots.set(name, rulesetContentKey(tab.ruleset));
       projectStore.setTabRuleset(name, cloneRuleset(tab.ruleset), false);
       if (tab.kind === 'sub_rule') {
         await refreshSubRuleAssets();
@@ -2659,7 +2634,12 @@ async function handleSave(name: string) {
       pushHistoryEntry(name, tab.ruleset, t('historyPanel.actionSaveCheckpoint'), 'save');
       await flushHistoryQueue(name);
     }
-    MessagePlugin.success(t('editor.saveSuccess'));
+    const savedVersion = stripVersionSuffix(tab?.ruleset.config.version);
+    MessagePlugin.success(
+      savedVersion && savedVersion !== version
+        ? t('editor.saveSuccessVersion', { version: savedVersion })
+        : t('editor.saveSuccess')
+    );
   } catch (e: any) {
     MessagePlugin.error(e.message || t('editor.saveFailed'));
   } finally {
@@ -2677,7 +2657,7 @@ async function resolveConflictUseServer() {
   }
 
   tab.draft_seq = conflict.serverSeq;
-  savedRulesetSnapshots.set(conflict.rulesetName, serializeForDirtyCheck(conflict.serverDraft));
+  savedRulesetSnapshots.set(conflict.rulesetName, rulesetContentKey(conflict.serverDraft));
   projectStore.setTabRuleset(conflict.rulesetName, cloneRuleset(conflict.serverDraft), false);
   syncDecisionTableFromRuleset(conflict.rulesetName, conflict.serverDraft);
   conflictState.value = null;
@@ -3234,7 +3214,7 @@ onUnmounted(() => {
               {{ t('editor.publishedVersionTag', { version: activePublishedVersion }) }}
             </t-tag>
             <span v-if="requiresVersionBump" class="toolbar-version__warning">
-              {{ t('editor.versionBumpRequired', { version: activePublishedVersion }) }}
+              {{ t('editor.versionBumpOnSave', { version: activePublishedVersion }) }}
             </span>
           </div>
         </div>

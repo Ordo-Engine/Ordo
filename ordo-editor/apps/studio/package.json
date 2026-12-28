@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "pnpm --filter @ordo-engine/wasm build && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test": "vitest run",
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {

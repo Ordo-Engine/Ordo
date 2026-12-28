@@ -12,7 +12,13 @@ import type {
   SchemaFieldType,
   HitPolicy,
 } from '@ordo-engine/editor-core';
-import { DecisionTable as DTFactory, cellValueToString } from '@ordo-engine/editor-core';
+import {
+  DecisionTable as DTFactory,
+  cellMatchesType,
+  cellValueToString,
+  convertCell,
+  isSupportedHitPolicy,
+} from '@ordo-engine/editor-core';
 import type { SchemaField } from '@ordo-engine/editor-core';
 import OrdoTableCellEditor from './OrdoTableCellEditor.vue';
 import OrdoTableToolbar from './OrdoTableToolbar.vue';
@@ -41,7 +47,7 @@ const emit = defineEmits<{
   showAsFlow: [];
 }>();
 
-const { t } = useI18n();
+const { t, hitPolicyLabel } = useI18n();
 
 // Currently editing cell: { rowId, columnId }
 const editingCell = ref<{ rowId: string; columnId: string } | null>(null);
@@ -353,6 +359,32 @@ function addOutputColumn(fieldName?: string, label?: string, type?: SchemaFieldT
   });
 }
 
+function columnTypeOptions(current: SchemaFieldType) {
+  const options: { value: SchemaFieldType; label: string }[] = [
+    { value: 'string', label: t('table.typeString') },
+    { value: 'number', label: t('table.typeNumber') },
+    { value: 'boolean', label: t('table.typeBoolean') },
+  ];
+  // Columns from the fact catalog can have other types.
+  if (!options.some((o) => o.value === current)) options.push({ value: current, label: current });
+  return options;
+}
+
+/** Retype a column and carry its values over. Values without an equivalent stay as they are. */
+function setColumnType(columnId: string, kind: 'input' | 'output', type: SchemaFieldType) {
+  const columns = kind === 'input' ? 'inputColumns' : 'outputColumns';
+  const values = kind === 'input' ? 'inputValues' : 'outputValues';
+  emitTable({
+    ...props.modelValue,
+    [columns]: props.modelValue[columns].map((c) => (c.id === columnId ? { ...c, type } : c)),
+    rows: props.modelValue.rows.map((r) => {
+      const cell = r[values][columnId];
+      if (!cell) return r;
+      return { ...r, [values]: { ...r[values], [columnId]: convertCell(cell, type) } };
+    }),
+  });
+}
+
 function deleteColumn(columnId: string, kind: 'input' | 'output') {
   if (kind === 'input') {
     const rows = props.modelValue.rows.map((r) => {
@@ -514,8 +546,12 @@ function cellDisplayText(cell: CellValue): string {
   return cellValueToString(cell);
 }
 
-function cellTypeClass(cell: CellValue): string {
-  return `cell-type--${cell.type}`;
+function cellTypeClass(cell: CellValue, type: SchemaFieldType) {
+  return [`cell-type--${cell.type}`, { 'cell-type--mismatch': !cellMatchesType(cell, type) }];
+}
+
+function cellTitle(cell: CellValue, type: SchemaFieldType): string | undefined {
+  return cellMatchesType(cell, type) ? undefined : t('table.typeMismatch');
 }
 </script>
 
@@ -536,6 +572,15 @@ function cellTypeClass(cell: CellValue): string {
       @export-json="exportJson"
       @show-as-flow="$emit('showAsFlow')"
     />
+    <p
+      v-if="!isSupportedHitPolicy(modelValue.hitPolicy)"
+      class="ordo-decision-table__notice"
+      role="alert"
+    >
+      {{
+        t('table.hitPolicyUnsupported').replace('{policy}', hitPolicyLabel(modelValue.hitPolicy))
+      }}
+    </p>
     <datalist id="ordo-decision-table-input-fields">
       <option
         v-for="field in schemaPathOptions"
@@ -616,7 +661,28 @@ function cellTypeClass(cell: CellValue): string {
                   >IN</span
                 >
                 <span class="ordo-decision-table__col-label">{{ col.label }}</span>
-                <span class="ordo-decision-table__col-type">{{ col.type }}</span>
+                <select
+                  v-if="!disabled"
+                  class="ordo-decision-table__col-type"
+                  :value="col.type"
+                  :aria-label="`${t('table.columnType')}: ${col.label}`"
+                  @change="
+                    setColumnType(
+                      col.id,
+                      'input',
+                      ($event.target as HTMLSelectElement).value as SchemaFieldType
+                    )
+                  "
+                >
+                  <option
+                    v-for="opt in columnTypeOptions(col.type)"
+                    :key="opt.value"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </option>
+                </select>
+                <span v-else class="ordo-decision-table__col-type">{{ col.type }}</span>
                 <button
                   v-if="!disabled"
                   type="button"
@@ -668,7 +734,28 @@ function cellTypeClass(cell: CellValue): string {
                   >OUT</span
                 >
                 <span class="ordo-decision-table__col-label">{{ col.label }}</span>
-                <span class="ordo-decision-table__col-type">{{ col.type }}</span>
+                <select
+                  v-if="!disabled"
+                  class="ordo-decision-table__col-type"
+                  :value="col.type"
+                  :aria-label="`${t('table.columnType')}: ${col.label}`"
+                  @change="
+                    setColumnType(
+                      col.id,
+                      'output',
+                      ($event.target as HTMLSelectElement).value as SchemaFieldType
+                    )
+                  "
+                >
+                  <option
+                    v-for="opt in columnTypeOptions(col.type)"
+                    :key="opt.value"
+                    :value="opt.value"
+                  >
+                    {{ opt.label }}
+                  </option>
+                </select>
+                <span v-else class="ordo-decision-table__col-type">{{ col.type }}</span>
                 <button
                   v-if="!disabled"
                   type="button"
@@ -856,8 +943,12 @@ function cellTypeClass(cell: CellValue): string {
               <div
                 v-else
                 class="ordo-decision-table__cell-display"
-                :class="cellTypeClass(getCellValue(row, col.id, 'input'))"
-                :title="hasTrace ? traceCellReason(row.id, col.id) : undefined"
+                :class="cellTypeClass(getCellValue(row, col.id, 'input'), col.type)"
+                :title="
+                  hasTrace
+                    ? traceCellReason(row.id, col.id)
+                    : cellTitle(getCellValue(row, col.id, 'input'), col.type)
+                "
               >
                 <div class="ordo-decision-table__cell-stack">
                   <span>{{ cellDisplayText(getCellValue(row, col.id, 'input')) }}</span>
@@ -880,6 +971,7 @@ function cellTypeClass(cell: CellValue): string {
                 v-if="isEditing(row.id, col.id)"
                 :model-value="getCellValue(row, col.id, 'output')"
                 :field-type="col.type"
+                output
                 :disabled="disabled"
                 @update:model-value="updateCellValue(row.id, col.id, 'output', $event)"
                 @confirm="stopEditing"
@@ -888,7 +980,8 @@ function cellTypeClass(cell: CellValue): string {
               <div
                 v-else
                 class="ordo-decision-table__cell-display"
-                :class="cellTypeClass(getCellValue(row, col.id, 'output'))"
+                :class="cellTypeClass(getCellValue(row, col.id, 'output'), col.type)"
+                :title="cellTitle(getCellValue(row, col.id, 'output'), col.type)"
               >
                 {{ cellDisplayText(getCellValue(row, col.id, 'output')) }}
               </div>
@@ -1156,6 +1249,27 @@ function cellTypeClass(cell: CellValue): string {
   margin-left: auto;
 }
 
+select.ordo-decision-table__col-type {
+  padding: 1px 2px;
+  border: 1px solid var(--ordo-border-color);
+  border-radius: var(--ordo-radius-sm);
+  background: var(--ordo-bg-card);
+  color: var(--ordo-text-secondary);
+  font-size: 10px;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.ordo-decision-table__notice {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ordo-error);
+  border-radius: var(--ordo-radius-md);
+  background: var(--ordo-error-bg);
+  color: var(--ordo-error);
+  font-size: 12px;
+}
+
 .ordo-decision-table__col-delete {
   padding: 2px;
   border: none;
@@ -1395,6 +1509,11 @@ function cellTypeClass(cell: CellValue): string {
 
 .cell-type--in {
   color: var(--ordo-warning);
+}
+
+.cell-type--mismatch {
+  text-decoration: underline wavy var(--ordo-error);
+  text-underline-offset: 3px;
 }
 
 .cell-type--expression {

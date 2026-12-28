@@ -31,6 +31,8 @@ use serde_json::Value as JsonValue;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+#[path = "release/approvals.rs"]
+mod approvals;
 #[path = "release/diff.rs"]
 mod diff;
 #[path = "release/executions.rs"]
@@ -42,6 +44,9 @@ mod requests;
 #[path = "release/reviews.rs"]
 mod reviews;
 
+pub(crate) use approvals::{
+    eligible_approver_ids, open_slot_for, status_after_review, visible_approvals, Approver,
+};
 pub(crate) use diff::hash_json_value;
 use diff::*;
 

@@ -136,7 +136,7 @@ pub(super) async fn validate_release_policy_request(
             "min_approvals must be at least 1",
         ));
     }
-    if req.approver_ids.len() < req.min_approvals as usize {
+    if eligible_approver_ids(&req.approver_ids, "", true).len() < req.min_approvals as usize {
         return Err(PlatformError::bad_request(
             "approver_ids must satisfy min_approvals",
         ));

@@ -304,6 +304,10 @@ fn code_for_message(status: StatusCode, message: &str) -> ErrorDescriptor {
             StatusCode::BAD_REQUEST,
             "Release policy does not define enough approvers for min_approvals",
         ) => "release.policy_approvers_insufficient",
+        (
+            StatusCode::BAD_REQUEST,
+            "Not enough approvers: this policy does not let you approve your own release request",
+        ) => "release.policy_approvers_insufficient",
         (StatusCode::BAD_REQUEST, "No release policy matched this project/environment target") => {
             "release.policy_not_matched"
         }

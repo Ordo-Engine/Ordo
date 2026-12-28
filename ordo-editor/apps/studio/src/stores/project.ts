@@ -1,9 +1,22 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { MessagePlugin } from 'tdesign-vue-next';
-import { projectApi, rulesetDraftApi, subRuleApi } from '@/api/platform-client';
+import {
+  projectApi,
+  rulesetDraftApi,
+  rulesetHistoryApi,
+  subRuleApi,
+  type PlatformApiError,
+} from '@/api/platform-client';
+import { i18n } from '@/i18n';
 import { normalizeRuleset } from '@/utils/ruleset';
 import { stripRuntimeGeneratedArtifacts } from '@/utils/ruleset';
+import {
+  checkpointVersions,
+  highestVersion,
+  nextUnusedVersion,
+  stripVersionSuffix,
+} from '@/utils/ruleset-version';
 import { useAuthStore } from './auth';
 import { useOrgStore } from './org';
 import type {
@@ -29,6 +42,11 @@ export interface OpenTab {
   /** SubRule asset scope (only set when kind === 'sub_rule') */
   subRuleScope?: SubRuleScope;
 }
+
+/** A draft as saved, or the conflict that kept it from being saved. */
+export type DraftSaveResult =
+  | { conflict: DraftConflictResponse }
+  | { conflict: null; draft: ProjectRuleset; ruleset: RuleSet };
 
 export const useProjectStore = defineStore('project', () => {
   const auth = useAuthStore();
@@ -203,6 +221,100 @@ export const useProjectStore = defineStore('project', () => {
     tab.dirty = dirty;
   }
 
+  function draftScope(name: string) {
+    if (!auth.token || !currentProject.value) throw new Error('No active project');
+    const org = orgStore.currentOrg;
+    if (!org) throw new Error('No active org');
+    return [auth.token, org.id, currentProject.value.id, name] as const;
+  }
+
+  /** Version numbers this ruleset was saved or released with. */
+  async function loadVersions(name: string) {
+    const scope = draftScope(name);
+    const [token, , projectId] = scope;
+    const [history, deployments] = await Promise.all([
+      rulesetHistoryApi.list(token, projectId, name),
+      // The history only goes back so far. Not everybody may see deployments.
+      rulesetDraftApi.listDeployments(...scope, 200).catch(() => []),
+    ]);
+    const deployed = deployments.map((item) => stripVersionSuffix(item.version));
+    const published = history.entries.filter((entry) => entry.source === 'publish');
+    return {
+      used: [...checkpointVersions(history.entries), ...deployed],
+      released: [...checkpointVersions(published), ...deployed],
+    };
+  }
+
+  /** The ruleset with the next version number after `from` that nobody has used. */
+  function renumber(ruleset: RuleSet, from: string, used: string[]): RuleSet {
+    const version = nextUnusedVersion(from, used);
+    if (!version) {
+      throw new Error(i18n.global.t('editor.versionBumpRequired', { version: from }));
+    }
+    return { ...ruleset, config: { ...ruleset.config, version } };
+  }
+
+  /**
+   * Saves a draft. The live version can't be saved over, so a draft that still has
+   * its number gets the next free one. Throws unless the draft was saved or
+   * somebody else saved first.
+   */
+  async function saveDraft(
+    name: string,
+    ruleset: RuleSet,
+    expectedSeq: number
+  ): Promise<DraftSaveResult> {
+    const scope = draftScope(name);
+    const version = stripVersionSuffix(ruleset.config.version);
+    const bump = async () => renumber(ruleset, version, (await loadVersions(name)).used);
+    const save = async (next: RuleSet): Promise<DraftSaveResult> => {
+      const result = await rulesetDraftApi.save(...scope, {
+        ruleset: next,
+        expected_seq: expectedSeq,
+      });
+      if ('conflict' in result) return { conflict: result };
+      upsertDraftMeta(pickDraftMeta(result));
+      return { conflict: null, draft: result, ruleset: next };
+    };
+
+    const live = draftMetas.value.find((item) => item.name === name)?.published_version;
+    if (version && version === stripVersionSuffix(live)) return save(await bump());
+    try {
+      return await save(ruleset);
+    } catch (error) {
+      if ((error as PlatformApiError).code !== 'ruleset.version_bump_required') throw error;
+      // It went live after this page loaded.
+      upsertDraftMeta(pickDraftMeta(await rulesetDraftApi.get(...scope)));
+      return save(await bump());
+    }
+  }
+
+  /**
+   * Makes an earlier snapshot the draft again. A number that was already released
+   * stays with that release: the restored content gets the next free one.
+   */
+  async function restoreDraft(name: string, snapshot: unknown): Promise<DraftSaveResult> {
+    const current = await rulesetDraftApi.get(...draftScope(name));
+    upsertDraftMeta(pickDraftMeta(current));
+    let ruleset = normalizeRuleset(snapshot, name);
+    const version = stripVersionSuffix(ruleset.config.version);
+    const live = stripVersionSuffix(current.published_version);
+    const { used, released } = await loadVersions(name);
+    if (version === live || released.includes(version)) {
+      const known = [version, live, stripVersionSuffix(current.draft_version)].filter(Boolean);
+      ruleset = renumber(ruleset, highestVersion(known), [...used, ...known]);
+    }
+    const result = await saveDraft(name, ruleset, current.draft_seq);
+    const tab = openTabs.value.find((item) => item.name === name);
+    // An open tab still shows what was there before. Unsaved edits are kept, and
+    // saving those reports the conflict.
+    if (result.conflict === null && tab && !tab.dirty) {
+      tab.ruleset = result.ruleset;
+      tab.draft_seq = result.draft.draft_seq;
+    }
+    return result;
+  }
+
   /**
    * Save as draft via platform API (optimistic locking).
    * Returns null on success or a DraftConflictResponse if there's a seq conflict.
@@ -241,19 +353,12 @@ export const useProjectStore = defineStore('project', () => {
     }
 
     const sanitizedRuleset = stripRuntimeGeneratedArtifacts(tab.ruleset);
-    const result = await rulesetDraftApi.save(auth.token, org.id, currentProject.value.id, name, {
-      ruleset: sanitizedRuleset as any,
-      expected_seq: tab.draft_seq,
-    });
+    const result = await saveDraft(name, sanitizedRuleset, tab.draft_seq);
+    if (result.conflict) return result.conflict;
 
-    if ('conflict' in result) {
-      return result;
-    }
-
-    tab.ruleset = sanitizedRuleset;
+    tab.ruleset = result.ruleset;
     tab.dirty = false;
-    tab.draft_seq = result.draft_seq;
-    upsertDraftMeta(pickDraftMeta(result));
+    tab.draft_seq = result.draft.draft_seq;
     return null;
   }
 
@@ -330,6 +435,8 @@ export const useProjectStore = defineStore('project', () => {
     openSubRule,
     updateActiveRuleset,
     setTabRuleset,
+    saveDraft,
+    restoreDraft,
     saveRuleset,
     createRuleset,
     deleteRuleset,

@@ -16,8 +16,8 @@ export default defineConfig({
   // GitHub Pages 部署路径
   base: process.env.GITHUB_PAGES === 'true' ? '/Ordo/' : '/',
   plugins: [vue()],
-  // The cell regression uses Vue's client renderer, even in Node.
-  test: { testTransformMode: { web: ['**/tableCell.test.ts'] } },
+  // The table tests use Vue's client renderer, even in Node.
+  test: { testTransformMode: { web: ['**/table*.test.ts'] } },
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),

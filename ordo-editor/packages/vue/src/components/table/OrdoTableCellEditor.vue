@@ -11,10 +11,13 @@ export interface Props {
   modelValue: CellValue;
   fieldType: SchemaFieldType;
   disabled?: boolean;
+  /** The cell produces a value, so it can't be a range or a list. */
+  output?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   disabled: false,
+  output: false,
 });
 
 const emit = defineEmits<{
@@ -38,13 +41,20 @@ const inputRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
 const cellTypeOptions = computed(() => [
   { value: 'exact' as const, label: t('table.cellExact') },
-  { value: 'range' as const, label: t('table.cellRange'), hidden: !isNumericType.value },
-  { value: 'in' as const, label: t('table.cellList') },
+  {
+    value: 'range' as const,
+    label: t('table.cellRange'),
+    hidden: !isNumericType.value || props.output,
+  },
+  { value: 'in' as const, label: t('table.cellList'), hidden: isBooleanType.value || props.output },
   { value: 'any' as const, label: t('table.cellAny') },
   { value: 'expression' as const, label: t('table.cellExpression') },
 ]);
 
-const visibleCellTypes = computed(() => cellTypeOptions.value.filter((o) => !o.hidden));
+// A cell keeps its own kind on offer even where it can't be picked any more.
+const visibleCellTypes = computed(() =>
+  cellTypeOptions.value.filter((o) => !o.hidden || o.value === props.modelValue.type)
+);
 
 const isNumericType = computed(() => props.fieldType === 'number');
 const isBooleanType = computed(() => props.fieldType === 'boolean');
@@ -59,7 +69,8 @@ function syncFromModel(cell: CellValue) {
       rangeMin.value = cell.min !== undefined ? String(cell.min) : '';
       rangeMax.value = cell.max !== undefined ? String(cell.max) : '';
       rangeMinInclusive.value = cell.minInclusive ?? true;
-      rangeMaxInclusive.value = cell.maxInclusive ?? false;
+      // A missing flag compiles as inclusive; new ranges start out as [min, max).
+      rangeMaxInclusive.value = cell.maxInclusive ?? cell.max !== undefined;
       break;
     case 'in':
       listValue.value = cell.values.map((v) => String(v)).join(', ');
@@ -68,7 +79,36 @@ function syncFromModel(cell: CellValue) {
       exprValue.value = cell.expr;
       break;
   }
+  synced = editorState();
 }
+
+// What the editor held when it last matched the model. Leaving a cell without
+// touching it must not write it back: re-reading "100" by the column's type
+// would turn text into a number.
+let synced = '';
+function editorState(): string {
+  return JSON.stringify([
+    cellType.value,
+    exactValue.value,
+    rangeMin.value,
+    rangeMax.value,
+    rangeMinInclusive.value,
+    rangeMaxInclusive.value,
+    listValue.value,
+    exprValue.value,
+  ]);
+}
+
+const listItems = computed(() =>
+  listValue.value
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s !== '')
+);
+const listInvalid = computed(
+  () =>
+    cellType.value === 'in' && isNumericType.value && listItems.value.some((s) => isNaN(Number(s)))
+);
 
 watch(() => props.modelValue, syncFromModel, { immediate: true });
 
@@ -80,8 +120,9 @@ function buildCellValue(): CellValue {
       if (isBooleanType.value) {
         return { type: 'exact', value: raw.toLowerCase() === 'true' };
       }
-      if (isNumericType.value && raw !== '' && !isNaN(Number(raw))) {
-        return { type: 'exact', value: Number(raw) };
+      if (isNumericType.value) {
+        if (raw === '') return { type: 'any' };
+        if (!isNaN(Number(raw))) return { type: 'exact', value: Number(raw) };
       }
       return { type: 'exact', value: raw };
     }
@@ -97,15 +138,10 @@ function buildCellValue(): CellValue {
       };
     }
     case 'in': {
-      const parts = listValue.value
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s !== '');
-      const values = parts.map((s) => {
-        if (isNumericType.value && !isNaN(Number(s))) return Number(s);
-        return s;
-      });
-      return { type: 'in', values };
+      return {
+        type: 'in',
+        values: isNumericType.value ? listItems.value.map(Number) : listItems.value,
+      };
     }
     case 'any':
       return { type: 'any' };
@@ -117,6 +153,7 @@ function buildCellValue(): CellValue {
 }
 
 function emitUpdate() {
+  if (listInvalid.value || editorState() === synced) return;
   const val = buildCellValue();
   emit('update:modelValue', val);
   emit('change', val);
@@ -124,7 +161,8 @@ function emitUpdate() {
 
 function onTypeChange(newType: CellValue['type']) {
   cellType.value = newType;
-  if (newType === 'any') {
+  // These two are complete as soon as they are picked.
+  if (newType === 'any' || (newType === 'exact' && isBooleanType.value)) {
     emitUpdate();
   }
   nextTick(() => inputRef.value?.focus());
@@ -133,6 +171,7 @@ function onTypeChange(newType: CellValue['type']) {
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
+    if (listInvalid.value) return;
     emitUpdate();
     emit('confirm');
   } else if (e.key === 'Escape') {
@@ -257,6 +296,7 @@ onMounted(() => {
         v-model="listValue"
         type="text"
         class="ordo-cell-editor__input"
+        :class="{ invalid: listInvalid }"
         :disabled="disabled"
         placeholder="val1, val2, val3"
         @blur="emitUpdate"
@@ -279,6 +319,10 @@ onMounted(() => {
         rows="2"
         @blur="emitUpdate"
       />
+    </div>
+
+    <div v-if="listInvalid" class="ordo-cell-editor__error" role="alert">
+      {{ t('table.listNeedsNumbers') }}
     </div>
   </div>
 </template>
@@ -357,6 +401,15 @@ onMounted(() => {
   outline: none;
   border-color: var(--ordo-primary-500);
   box-shadow: var(--ordo-focus-ring);
+}
+
+.ordo-cell-editor__input.invalid {
+  border-color: var(--ordo-error);
+}
+
+.ordo-cell-editor__error {
+  color: var(--ordo-error);
+  font-size: 11px;
 }
 
 .ordo-cell-editor__input--range {

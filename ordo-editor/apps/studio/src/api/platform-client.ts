@@ -3,7 +3,7 @@
  * Handles auth, organizations, projects, and members.
  */
 
-import type { RuleSet } from '@ordo-engine/editor-core';
+import { unsupportedHitPolicy, type RuleSet } from '@ordo-engine/editor-core';
 import { i18n } from '@/i18n';
 import type {
   AppendRulesetHistoryEntry,
@@ -93,7 +93,7 @@ export const systemApi = {
   },
 };
 
-type PlatformApiError = Error & { status: number; code?: string };
+export type PlatformApiError = Error & { status: number; code?: string };
 
 function currentLocale(): string {
   try {
@@ -764,6 +764,15 @@ export const environmentApi = {
 
 // ── Draft Rulesets ────────────────────────────────────────────────────────────
 
+/**
+ * The steps of a decision table with another hit policy than first match can't be
+ * compiled, so they are not what the table shows. Every save goes through here.
+ */
+function refuseUnsupportedTable(ruleset: RuleSet): void {
+  const policy = unsupportedHitPolicy(ruleset);
+  if (policy) throw new Error(i18n.global.t('editor.hitPolicyUnsupported', { policy }));
+}
+
 export const rulesetDraftApi = {
   list(token: string, orgId: string, projectId: string): Promise<ProjectRulesetMeta[]> {
     return request(`/orgs/${orgId}/projects/${projectId}/rulesets`, { token });
@@ -792,7 +801,11 @@ export const rulesetDraftApi = {
     );
   },
 
-  /** Returns the saved draft on success, or a DraftConflictResponse (status 409) on conflict. */
+  /**
+   * Returns the saved draft, or a DraftConflictResponse when somebody else saved
+   * in the meantime. Throws whenever the draft was not saved for another reason,
+   * which can also be a 409.
+   */
   async save(
     token: string,
     orgId: string,
@@ -800,6 +813,7 @@ export const rulesetDraftApi = {
     name: string,
     req: SaveDraftRequest
   ): Promise<ProjectRuleset | DraftConflictResponse> {
+    refuseUnsupportedTable(req.ruleset);
     const resp = await fetch(
       `${BASE}/orgs/${orgId}/projects/${projectId}/rulesets/${encodeURIComponent(name)}`,
       {
@@ -812,18 +826,16 @@ export const rulesetDraftApi = {
         body: JSON.stringify(req),
       }
     );
-    if (resp.status === 409) {
-      return resp.json() as Promise<DraftConflictResponse>;
-    }
     if (!resp.ok) {
       noteUnauthorized(resp.status, token);
       let errMsg = `HTTP ${resp.status}`;
       let errCode: string | undefined;
-      try {
-        const body = await resp.json();
+      const body = await resp.json().catch(() => null);
+      if (resp.status === 409 && body?.conflict === true) return body;
+      if (body) {
         errMsg = body.error || errMsg;
         errCode = body.code;
-      } catch {}
+      }
       const err = new Error(errMsg) as PlatformApiError;
       err.status = resp.status;
       err.code = errCode;
@@ -920,13 +932,14 @@ export const subRuleApi = {
     return request(`/orgs/${orgId}/sub-rules/${encodeURIComponent(name)}`, { token });
   },
 
-  saveProject(
+  async saveProject(
     token: string,
     orgId: string,
     projectId: string,
     name: string,
     req: SaveSubRuleAssetRequest
   ): Promise<SubRuleAsset> {
+    refuseUnsupportedTable(req.draft);
     return request(`/orgs/${orgId}/projects/${projectId}/sub-rules/${encodeURIComponent(name)}`, {
       method: 'PUT',
       token,
@@ -934,12 +947,13 @@ export const subRuleApi = {
     });
   },
 
-  saveOrg(
+  async saveOrg(
     token: string,
     orgId: string,
     name: string,
     req: SaveSubRuleAssetRequest
   ): Promise<SubRuleAsset> {
+    refuseUnsupportedTable(req.draft);
     return request(`/orgs/${orgId}/sub-rules/${encodeURIComponent(name)}`, {
       method: 'PUT',
       token,

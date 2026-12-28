@@ -3,8 +3,9 @@
  * OrdoTableToolbar - Toolbar for the decision table editor
  * 决策表工具栏
  */
-import type { HitPolicy } from '@ordo-engine/editor-core';
-import type { SchemaField } from '@ordo-engine/editor-core';
+import { computed } from 'vue';
+import { isSupportedHitPolicy } from '@ordo-engine/editor-core';
+import type { HitPolicy, SchemaField } from '@ordo-engine/editor-core';
 import { useI18n } from '../../locale';
 
 export interface Props {
@@ -14,7 +15,7 @@ export interface Props {
   hasSchema?: boolean;
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   schema: () => [],
   disabled: false,
   hasSchema: false,
@@ -30,13 +31,16 @@ const emit = defineEmits<{
   showAsFlow: [];
 }>();
 
-const { t } = useI18n();
+const { t, hitPolicyLabel } = useI18n();
 
-const hitPolicyOptions: { value: HitPolicy; labelKey: string }[] = [
-  { value: 'first', labelKey: 'table.hitPolicyFirst' },
-  { value: 'all', labelKey: 'table.hitPolicyAll' },
-  { value: 'collect', labelKey: 'table.hitPolicyCollect' },
-];
+// Tables only compile to first match. One that arrives with another policy
+// keeps showing it, as an option that can't be picked again.
+const hitPolicyOptions = computed(() => [
+  ...(isSupportedHitPolicy(props.hitPolicy)
+    ? []
+    : [{ value: props.hitPolicy, label: hitPolicyLabel(props.hitPolicy), disabled: true }]),
+  { value: 'first', label: hitPolicyLabel('first'), disabled: false },
+]);
 
 function onHitPolicyChange(e: Event) {
   const value = (e.target as HTMLSelectElement).value as HitPolicy;
@@ -147,8 +151,13 @@ function onHitPolicyChange(e: Event) {
           class="ordo-table-toolbar__select"
           @change="onHitPolicyChange"
         >
-          <option v-for="opt in hitPolicyOptions" :key="opt.value" :value="opt.value">
-            {{ t(opt.labelKey) }}
+          <option
+            v-for="opt in hitPolicyOptions"
+            :key="opt.value"
+            :value="opt.value"
+            :disabled="opt.disabled"
+          >
+            {{ opt.label }}
           </option>
         </select>
       </div>

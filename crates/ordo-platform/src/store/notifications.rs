@@ -120,22 +120,49 @@ impl PlatformStore {
         .map_err(Into::into)
     }
 
+    /// Notifies approvers of waiting requests who were never told about them. Runs
+    /// on startup: requests submitted before every approver was notified only
+    /// reached the first few. Safe to repeat, and from several processes at once.
+    pub async fn notify_unnotified_release_approvers(&self) -> Result<u64> {
+        let result = sqlx::query(
+            "INSERT INTO notifications (id, org_id, user_id, type, ref_id, ref_type, payload, created_at)
+             SELECT 'release_review:' || rr.id || ':' || u.id, rr.org_id, u.id,
+                    'release_review_requested', rr.id, 'release_request',
+                    jsonb_build_object('title', rr.title, 'project_id', rr.project_id,
+                                       'requester_id', rr.created_by),
+                    NOW()
+             FROM release_requests rr
+             JOIN release_policies rp ON rp.id = rr.policy_id
+             JOIN users u ON u.id = ANY(rp.approver_ids)
+             WHERE rr.status = 'pending_approval'
+               AND (rp.allow_self_approval OR u.id <> rr.created_by)
+               AND NOT EXISTS (
+                   SELECT 1 FROM notifications n
+                   WHERE n.ref_id = rr.id AND n.user_id = u.id
+                     AND n.type = 'release_review_requested')
+               AND NOT EXISTS (
+                   SELECT 1 FROM release_approvals ra
+                   WHERE ra.release_request_id = rr.id AND ra.reviewer_id = u.id
+                     AND ra.decision <> 'pending')
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     pub async fn list_pending_approvals_for_reviewer(
         &self,
         org_id: &str,
         reviewer_id: &str,
     ) -> Result<Vec<ReleaseRequest>> {
         let rows = sqlx::query(
-            "SELECT DISTINCT rr.id, rr.org_id, rr.project_id, rr.ruleset_name, rr.version,
-                    rr.environment_id, rr.policy_id, rr.status, rr.title, rr.change_summary,
-                    rr.release_note, rr.affected_instance_count, rr.rollback_version,
-                    rr.created_by, rr.created_at, rr.updated_at
+            "SELECT rr.id, rr.project_id
              FROM release_requests rr
-             INNER JOIN release_approvals ra ON ra.release_request_id = rr.id
+             LEFT JOIN release_policies rp ON rp.id = rr.policy_id
              WHERE rr.org_id = $1
-               AND ra.reviewer_id = $2
-               AND ra.decision = 'pending'
                AND rr.status = 'pending_approval'
+               AND (rp.id IS NULL OR $2 = ANY(rp.approver_ids))
              ORDER BY rr.created_at DESC",
         )
         .bind(org_id)
@@ -148,7 +175,13 @@ impl PlatformStore {
             let id: String = row.get("id");
             let project_id: String = row.get("project_id");
             if let Ok(Some(r)) = self.get_release_request(org_id, &project_id, &id).await {
-                results.push(r);
+                let waiting = r.approvals.iter().any(|approval| {
+                    approval.reviewer_id == reviewer_id
+                        && approval.decision == ReleaseApprovalDecision::Pending
+                });
+                if waiting {
+                    results.push(r);
+                }
             }
         }
         Ok(results)

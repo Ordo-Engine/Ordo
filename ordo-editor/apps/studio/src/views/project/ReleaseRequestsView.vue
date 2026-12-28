@@ -76,7 +76,7 @@ async function refreshRequests() {
 function tagTheme(status: string) {
   if (status === 'approved' || status === 'completed') return 'success';
   if (status === 'pending_approval' || status === 'executing') return 'warning';
-  if (status === 'rejected') return 'danger';
+  if (status === 'rejected' || status === 'failed' || status === 'rollback_failed') return 'danger';
   return 'default';
 }
 

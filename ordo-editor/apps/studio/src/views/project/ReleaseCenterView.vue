@@ -211,6 +211,9 @@ onMounted(async () => {
             :percentage="
               Math.round((currentExecution.current_batch / currentExecution.total_batches) * 100)
             "
+            :status="
+              executionStatusTheme(currentExecution.status) === 'danger' ? 'error' : undefined
+            "
           />
           <div class="instance-summary">
             <div class="instance-pill success">

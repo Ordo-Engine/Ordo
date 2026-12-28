@@ -176,7 +176,7 @@ function statusTheme(status: string) {
 }
 
 function instanceTheme(status: string) {
-  if (status === 'success') return 'success';
+  if (status === 'success' || status === 'completed') return 'success';
   if (['failed', 'rolled_back'].includes(status)) return 'danger';
   if (['scheduled', 'updating', 'dispatching', 'verifying'].includes(status)) return 'warning';
   return 'default';
@@ -225,7 +225,8 @@ function shortHash(value: string | undefined | null) {
 function historyScopeTheme(scope: string) {
   if (scope === 'rollback') return 'danger';
   if (scope === 'execution' || scope === 'batch') return 'warning';
-  if (scope === 'approval') return 'success';
+  // Also holds rejections, so not a green light.
+  if (scope === 'approval') return 'primary';
   return 'default';
 }
 

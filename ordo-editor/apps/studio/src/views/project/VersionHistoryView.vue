@@ -5,7 +5,7 @@ import { useRouter, useRoute } from 'vue-router';
 import { useProjectStore } from '@/stores/project';
 import { useOrgStore } from '@/stores/org';
 import { useAuthStore } from '@/stores/auth';
-import { rulesetDraftApi, rulesetHistoryApi } from '@/api/platform-client';
+import { rulesetHistoryApi } from '@/api/platform-client';
 import { buildCheckpointVersionEntries, extractRulesetVersion } from '@/utils/ruleset-version';
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next';
 import type { RulesetHistoryEntry } from '@/api/types';
@@ -99,39 +99,26 @@ function handleRollback(seq: number) {
       if (!auth.token || !projectStore.currentProject) return;
       rollingBack.value = seq;
       try {
-        const org = orgStore.currentOrg;
-        if (!org) throw new Error('No active org');
         const target = versionData.value?.versions.find((item) => item.seq === seq)?.entry;
         if (!target) throw new Error('Version not found');
-        const currentDraft = await rulesetDraftApi.get(
-          auth.token,
-          org.id,
-          projectStore.currentProject.id,
-          name
-        );
-        const restored = await rulesetDraftApi.save(
-          auth.token,
-          org.id,
-          projectStore.currentProject.id,
-          name,
-          {
-            ruleset: target.snapshot,
-            expected_seq: currentDraft.draft_seq,
-          }
-        );
-        if ('conflict' in restored) {
-          throw new Error(t('versions.rollbackFailed'));
-        }
-        await rulesetHistoryApi.append(auth.token, projectStore.currentProject.id, name, [
-          {
-            id: crypto.randomUUID(),
-            action: `restore version #${seq}`,
-            source: 'restore',
-            snapshot: target.snapshot,
-          },
-        ]);
+        // Only a restore that was saved gets a history entry.
+        const restored = await projectStore.restoreDraft(name, target.snapshot);
+        if (restored.conflict) throw new Error(t('versions.rollbackFailed'));
+        await rulesetHistoryApi
+          .append(auth.token, projectStore.currentProject.id, name, [
+            {
+              id: crypto.randomUUID(),
+              action: `restore version #${seq}`,
+              source: 'restore',
+              snapshot: restored.ruleset,
+            },
+          ])
+          // The draft is restored either way.
+          .catch((error) => console.error('[history] failed to record a restore:', error));
         dlg.hide();
-        MessagePlugin.success(t('versions.rollbackSuccess', { seq }));
+        MessagePlugin.success(
+          t('versions.rollbackSuccess', { seq, version: restored.ruleset.config.version })
+        );
         await projectStore.fetchRulesets();
         await loadVersions(name);
       } catch (e: any) {

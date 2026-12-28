@@ -20,7 +20,6 @@ import { catalogApi } from '@/api/catalog-client';
 import type {
   ConceptDefinition,
   DecisionContract,
-  DraftConflictResponse,
   FactDefinition,
   TestCaseInput,
 } from '@/api/types';
@@ -170,15 +169,15 @@ async function writeRuleset(ctx: FsCtx, name: string, ruleset: RuleSet): Promise
   } catch {
     seq = 0; // new ruleset
   }
-  const res = await rulesetDraftApi.save(token(), ctx.orgId, ctx.projectId, name, {
-    ruleset,
-    expected_seq: seq,
-  });
-  if ((res as DraftConflictResponse).conflict) {
+  const res = await proj.saveDraft(name, ruleset, seq);
+  if (res.conflict) {
     throw new Error('Save conflict — re-read the file and retry.');
   }
   const open = proj.openTabs.find((t) => t.name === name);
-  if (open) proj.setTabRuleset(name, ruleset, false);
+  if (open) {
+    proj.setTabRuleset(name, res.ruleset, false);
+    open.draft_seq = res.draft.draft_seq;
+  }
   return `wrote rulesets/${name}.json`;
 }
 

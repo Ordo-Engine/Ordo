@@ -2,6 +2,7 @@
 import { ref, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import { isSupportedHitPolicy } from '@ordo-engine/editor-core';
 import { useAuthStore } from '@/stores/auth';
 import { useOrgStore } from '@/stores/org';
 import { useProjectStore } from '@/stores/project';
@@ -1986,12 +1987,13 @@ function handleTableChange(table: DecisionTable) {
   if (!tab) return;
   decisionTables.value[tab.name] = table;
 
-  const result = compileTableToSteps(table);
+  // A table with an unsupported hit policy can be edited but has no steps to run.
+  // Saving refuses it, so the steps left from before never reach the server.
+  const compiled = isSupportedHitPolicy(table.hitPolicy) ? compileTableToSteps(table) : {};
 
   const nextRuleset: RuleSet = {
     ...tab.ruleset,
-    steps: result.steps,
-    startStepId: result.startStepId,
+    ...compiled,
     config: {
       ...tab.ruleset.config,
       metadata: {
@@ -2599,15 +2601,9 @@ async function handleSave(name: string) {
   const tab = projectStore.openTabs.find((item) => item.name === name);
   if (!tab) return;
 
-  const nextVersion = stripVersionSuffix(tab.ruleset.config.version);
-  const meta = projectStore.draftMetas.find((item) => item.name === name) ?? null;
-  const publishedVersion = stripVersionSuffix(meta?.published_version);
-  if (!nextVersion) {
+  const version = stripVersionSuffix(tab.ruleset.config.version);
+  if (!version) {
     MessagePlugin.warning(t('editor.versionRequired'));
-    return;
-  }
-  if (publishedVersion && publishedVersion === nextVersion) {
-    MessagePlugin.warning(t('editor.versionBumpRequired', { version: publishedVersion }));
     return;
   }
   saving.value = true;
@@ -2638,7 +2634,12 @@ async function handleSave(name: string) {
       pushHistoryEntry(name, tab.ruleset, t('historyPanel.actionSaveCheckpoint'), 'save');
       await flushHistoryQueue(name);
     }
-    MessagePlugin.success(t('editor.saveSuccess'));
+    const savedVersion = stripVersionSuffix(tab?.ruleset.config.version);
+    MessagePlugin.success(
+      savedVersion && savedVersion !== version
+        ? t('editor.saveSuccessVersion', { version: savedVersion })
+        : t('editor.saveSuccess')
+    );
   } catch (e: any) {
     MessagePlugin.error(e.message || t('editor.saveFailed'));
   } finally {
@@ -3213,7 +3214,7 @@ onUnmounted(() => {
               {{ t('editor.publishedVersionTag', { version: activePublishedVersion }) }}
             </t-tag>
             <span v-if="requiresVersionBump" class="toolbar-version__warning">
-              {{ t('editor.versionBumpRequired', { version: activePublishedVersion }) }}
+              {{ t('editor.versionBumpOnSave', { version: activePublishedVersion }) }}
             </span>
           </div>
         </div>

@@ -59,3 +59,35 @@ export function getCurrentVersionDisplay(entries: RulesetHistoryEntry[], version
   if (matches.length === 0) return baseVersion;
   return matches[0].display_version;
 }
+
+/** Version numbers that history shows were saved or released. Typing one is not using it. */
+export function checkpointVersions(entries: RulesetHistoryEntry[]): string[] {
+  return entries
+    .filter((entry) => CHECKPOINT_SOURCES.has(entry.source))
+    .map((entry) => stripVersionSuffix(entry.snapshot?.config?.version));
+}
+
+/** Counts up the last number in a version until nobody has used it: 1.0.0 → 1.0.1. */
+export function nextUnusedVersion(version: string, used: Iterable<string>): string | null {
+  const taken = new Set(used);
+  const parts = /^(.*?)(\d+)(\D*)$/.exec(version);
+  if (!parts) return null;
+  const [, before, last, after] = parts;
+  for (let n = Number(last) + 1; ; n++) {
+    const next = `${before}${n}${after}`;
+    if (!taken.has(next)) return next;
+  }
+}
+
+/** The highest version, comparing number by number: 1.10.0 is above 1.9.0. */
+export function highestVersion(versions: string[]): string {
+  const numbers = (version: string) => (version.match(/\d+/g) ?? []).map(Number);
+  return versions.reduce((highest, version) => {
+    const [a, b] = [numbers(highest), numbers(version)];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const difference = (b[i] ?? 0) - (a[i] ?? 0);
+      if (difference) return difference > 0 ? version : highest;
+    }
+    return highest;
+  });
+}

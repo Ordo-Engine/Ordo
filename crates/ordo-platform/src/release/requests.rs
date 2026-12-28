@@ -146,9 +146,18 @@ pub async fn create_release_request(
             })?
     };
 
-    if policy.approver_ids.len() < policy.min_approvals as usize {
+    let approver_ids = eligible_approver_ids(
+        &policy.approver_ids,
+        &claims.sub,
+        policy.allow_self_approval,
+    );
+    if approver_ids.len() < policy.min_approvals as usize {
         return Err(PlatformError::bad_request(
-            "Release policy does not define enough approvers for min_approvals",
+            if policy.approver_ids.contains(&claims.sub) && !policy.allow_self_approval {
+                "Not enough approvers: this policy does not let you approve your own release request"
+            } else {
+                "Release policy does not define enough approvers for min_approvals"
+            },
         ));
     }
 
@@ -255,6 +264,8 @@ pub async fn create_release_request(
             .iter()
             .map(|user| user.email.clone())
             .collect(),
+        min_approvals: None,
+        allow_self_approval: Some(policy.allow_self_approval),
         rollout_strategy: policy.rollout_strategy.clone(),
         rollback_policy: policy.rollback_policy.clone(),
         affected_instance_count: req.affected_instance_count.unwrap_or_default(),
@@ -332,30 +343,28 @@ pub async fn create_release_request(
     .await
     .map_err(PlatformError::Internal)?;
 
-    for (idx, reviewer_id) in policy
-        .approver_ids
-        .iter()
-        .take(policy.min_approvals as usize)
-        .enumerate()
-    {
-        state
-            .store
-            .create_release_approval(
-                &Uuid::new_v4().to_string(),
-                &release_id,
-                (idx as i32) + 1,
-                reviewer_id,
-                approver_users
-                    .iter()
-                    .find(|user| user.id == *reviewer_id)
-                    .map(|user| user.display_name.as_str()),
-                approver_users
-                    .iter()
-                    .find(|user| user.id == *reviewer_id)
-                    .map(|user| user.email.as_str()),
-            )
-            .await
-            .map_err(PlatformError::Internal)?;
+    for (idx, reviewer_id) in approver_ids.iter().enumerate() {
+        // One slot per required approval; any listed approver can fill it.
+        if idx < policy.min_approvals as usize {
+            state
+                .store
+                .create_release_approval(
+                    &Uuid::new_v4().to_string(),
+                    &release_id,
+                    (idx as i32) + 1,
+                    reviewer_id,
+                    approver_users
+                        .iter()
+                        .find(|user| user.id == *reviewer_id)
+                        .map(|user| user.display_name.as_str()),
+                    approver_users
+                        .iter()
+                        .find(|user| user.id == *reviewer_id)
+                        .map(|user| user.email.as_str()),
+                )
+                .await
+                .map_err(PlatformError::Internal)?;
+        }
 
         append_release_history(
             &state,
@@ -391,15 +400,8 @@ pub async fn create_release_request(
         .map_err(PlatformError::Internal)?
         .ok_or_else(|| PlatformError::not_found("Release request not found"))?;
 
-    // Notify each reviewer that their approval is requested
-    for reviewer_id in policy
-        .approver_ids
-        .iter()
-        .take(policy.min_approvals as usize)
-    {
-        if *reviewer_id == claims.sub {
-            continue;
-        }
+    // Notify everyone who can approve
+    for reviewer_id in &approver_ids {
         let _ = state
             .store
             .create_notification(

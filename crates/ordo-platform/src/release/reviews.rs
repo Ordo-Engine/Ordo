@@ -89,27 +89,20 @@ async fn review_release(
         None
     };
 
-    if let Some(policy) = policy {
-        if !policy.approver_ids.iter().any(|id| id == &claims.sub) {
-            return Err(PlatformError::forbidden(
-                "You are not an assigned approver for this release request",
-            ));
-        }
+    let approver_ids = policy
+        .map(|policy| policy.approver_ids)
+        .unwrap_or_else(|| release.request_snapshot.approver_ids.clone());
+    if !approver_ids.contains(&claims.sub) {
+        return Err(PlatformError::forbidden(
+            "You are not an assigned approver for this release request",
+        ));
     }
-
-    let updated = state
-        .store
-        .review_release_request(
-            &release_id,
-            &claims.sub,
-            decision.clone(),
-            comment.as_deref(),
-        )
-        .await
-        .map_err(PlatformError::Internal)?;
-    if !updated {
-        return Err(PlatformError::conflict(
-            "No pending approval found for this reviewer",
+    if decision == ReleaseApprovalDecision::Approved
+        && release.created_by == claims.sub
+        && release.request_snapshot.allow_self_approval == Some(false)
+    {
+        return Err(PlatformError::forbidden(
+            "Requester cannot approve their own release request",
         ));
     }
 
@@ -117,30 +110,28 @@ async fn review_release(
         .store
         .get_user(&claims.sub)
         .await
-        .map_err(PlatformError::Internal)?;
-    let actor = user_history_actor(&claims, reviewer.as_ref());
+        .map_err(PlatformError::Internal)?
+        .ok_or_else(|| PlatformError::not_found("User not found"))?;
 
-    let approvals = state
+    let next_status = state
         .store
-        .list_release_approvals(&release_id)
+        .review_release_request(&release_id, &reviewer, decision.clone(), comment.as_deref())
         .await
-        .map_err(PlatformError::Internal)?;
+        .map_err(PlatformError::Internal)?
+        .ok_or_else(|| PlatformError::conflict("No pending approval found for this reviewer"))?;
+    let actor = user_history_actor(&claims, Some(&reviewer));
 
-    let next_status = if approvals
-        .iter()
-        .any(|item| item.decision == ReleaseApprovalDecision::Rejected)
-    {
-        ReleaseRequestStatus::Rejected
-    } else if approvals
-        .iter()
-        .all(|item| item.decision == ReleaseApprovalDecision::Approved)
-    {
-        ReleaseRequestStatus::Approved
-    } else {
-        ReleaseRequestStatus::PendingApproval
-    };
+    let item = state
+        .store
+        .get_release_request(&org_id, &project_id, &release_id)
+        .await
+        .map_err(PlatformError::Internal)?
+        .ok_or_else(|| PlatformError::not_found("Release request not found"))?;
 
-    let reviewed_approval = approvals.iter().find(|item| item.reviewer_id == claims.sub);
+    let reviewed_approval = item
+        .approvals
+        .iter()
+        .find(|approval| approval.reviewer_id == claims.sub);
     append_release_history(
         &state,
         &release_id,
@@ -159,15 +150,6 @@ async fn review_release(
     )
     .await
     .map_err(PlatformError::Internal)?;
-
-    validate_release_request_transition(&release.status, &next_status)
-        .map_err(|err| PlatformError::conflict(err.to_string()))?;
-
-    state
-        .store
-        .set_release_request_status(&release_id, next_status.clone())
-        .await
-        .map_err(PlatformError::Internal)?;
 
     if next_status != release.status {
         append_release_history(
@@ -189,13 +171,6 @@ async fn review_release(
         .await
         .map_err(PlatformError::Internal)?;
     }
-
-    let item = state
-        .store
-        .get_release_request(&org_id, &project_id, &release_id)
-        .await
-        .map_err(PlatformError::Internal)?
-        .ok_or_else(|| PlatformError::not_found("Release request not found"))?;
 
     // Notify the release requester of the decision
     let notif_type = match decision {

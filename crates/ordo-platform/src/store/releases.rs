@@ -1,4 +1,7 @@
 use super::*;
+use crate::release::{
+    eligible_approver_ids, open_slot_for, status_after_review, visible_approvals, Approver,
+};
 
 /// A release-history row to be written as part of a larger transaction.
 ///
@@ -299,7 +302,8 @@ impl PlatformStore {
             "SELECT rr.id, rr.org_id, rr.project_id, rr.ruleset_name, rr.version, rr.environment_id,
                     env.name AS environment_name, rr.policy_id, rr.status, rr.title,
                     rr.change_summary, rr.release_note, rr.affected_instance_count,
-                    rp.rollout_strategy,
+                    rp.rollout_strategy, rp.approver_ids AS policy_approver_ids,
+                    rp.allow_self_approval AS policy_allow_self_approval,
                     (SELECT COUNT(*)::int FROM release_executions re WHERE re.release_request_id = rr.id) AS execution_attempts,
                     rr.rollback_version, rr.created_by, COALESCE(rr.created_by_name, u.display_name) AS created_by_name,
                     rr.created_by_email, rr.version_diff, rr.content_diff, rr.request_snapshot,
@@ -318,9 +322,7 @@ impl PlatformStore {
 
         let mut items = Vec::with_capacity(rows.len());
         for row in rows {
-            let mut item = row_to_release_request(&row)?;
-            item.approvals = self.list_release_approvals(&item.id).await?;
-            items.push(item);
+            items.push(self.release_request_with_approvals(&row).await?);
         }
         Ok(items)
     }
@@ -335,7 +337,8 @@ impl PlatformStore {
             "SELECT rr.id, rr.org_id, rr.project_id, rr.ruleset_name, rr.version, rr.environment_id,
                     env.name AS environment_name, rr.policy_id, rr.status, rr.title,
                     rr.change_summary, rr.release_note, rr.affected_instance_count,
-                    rp.rollout_strategy,
+                    rp.rollout_strategy, rp.approver_ids AS policy_approver_ids,
+                    rp.allow_self_approval AS policy_allow_self_approval,
                     (SELECT COUNT(*)::int FROM release_executions re WHERE re.release_request_id = rr.id) AS execution_attempts,
                     rr.rollback_version, rr.created_by, COALESCE(rr.created_by_name, u.display_name) AS created_by_name,
                     rr.created_by_email, rr.version_diff, rr.content_diff, rr.request_snapshot,
@@ -355,9 +358,7 @@ impl PlatformStore {
         let Some(row) = row else {
             return Ok(None);
         };
-        let mut item = row_to_release_request(&row)?;
-        item.approvals = self.list_release_approvals(&item.id).await?;
-        Ok(Some(item))
+        Ok(Some(self.release_request_with_approvals(&row).await?))
     }
 
     pub async fn get_release_request_by_id(
@@ -368,7 +369,8 @@ impl PlatformStore {
             "SELECT rr.id, rr.org_id, rr.project_id, rr.ruleset_name, rr.version, rr.environment_id,
                     env.name AS environment_name, rr.policy_id, rr.status, rr.title,
                     rr.change_summary, rr.release_note, rr.affected_instance_count,
-                    rp.rollout_strategy,
+                    rp.rollout_strategy, rp.approver_ids AS policy_approver_ids,
+                    rp.allow_self_approval AS policy_allow_self_approval,
                     (SELECT COUNT(*)::int FROM release_executions re WHERE re.release_request_id = rr.id) AS execution_attempts,
                     rr.rollback_version, rr.created_by, COALESCE(rr.created_by_name, u.display_name) AS created_by_name,
                     rr.created_by_email, rr.version_diff, rr.content_diff, rr.request_snapshot,
@@ -386,9 +388,55 @@ impl PlatformStore {
         let Some(row) = row else {
             return Ok(None);
         };
-        let mut item = row_to_release_request(&row)?;
-        item.approvals = self.list_release_approvals(&item.id).await?;
-        Ok(Some(item))
+        Ok(Some(self.release_request_with_approvals(&row).await?))
+    }
+
+    /// Everyone on the approver list can review a waiting request. The list is the
+    /// policy's current one, so editing a policy also applies to requests that are
+    /// waiting; the list stored with the request is used once the policy is deleted.
+    async fn release_request_with_approvals(
+        &self,
+        row: &sqlx::postgres::PgRow,
+    ) -> Result<ReleaseRequest> {
+        let mut item = row_to_release_request(row)?;
+        let slots = self.list_release_approvals(&item.id).await?;
+        if !slots.is_empty() {
+            item.request_snapshot.min_approvals = Some(slots.len() as i32);
+        }
+        let policy_allow_self: Option<bool> = row.get("policy_allow_self_approval");
+        let allow_self = policy_allow_self
+            .or(item.request_snapshot.allow_self_approval)
+            .unwrap_or(true);
+        item.request_snapshot.allow_self_approval = Some(allow_self);
+
+        let mut eligible = Vec::new();
+        if item.status == ReleaseRequestStatus::PendingApproval {
+            let policy_list: Option<Vec<String>> = row.get("policy_approver_ids");
+            let listed = policy_list.unwrap_or_else(|| item.request_snapshot.approver_ids.clone());
+            let ids = eligible_approver_ids(&listed, &item.created_by, allow_self);
+            eligible = self.approvers_by_id(&ids).await?;
+        }
+        item.approvals = visible_approvals(slots, &item.status, eligible);
+        Ok(item)
+    }
+
+    /// Looks up approvers, keeping the order of `ids`.
+    async fn approvers_by_id(&self, ids: &[String]) -> Result<Vec<Approver>> {
+        let rows = sqlx::query(
+            "SELECT id, display_name, email FROM users
+             WHERE id = ANY($1) ORDER BY array_position($1, id)",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|row| Approver {
+                id: row.get("id"),
+                name: row.get("display_name"),
+                email: row.get("email"),
+            })
+            .collect())
     }
 
     pub async fn create_release_approval(
@@ -437,25 +485,82 @@ impl PlatformStore {
         rows.iter().map(row_to_release_approval).collect()
     }
 
+    /// Records one review and moves the request on. Runs in one transaction with the
+    /// request locked, so two approvers acting at once cannot fill the same slot or
+    /// both miss that they were the last one. `None` when there is nothing left for
+    /// this reviewer to do.
     pub async fn review_release_request(
         &self,
         release_request_id: &str,
-        reviewer_id: &str,
+        reviewer: &User,
         decision: ReleaseApprovalDecision,
         comment: Option<&str>,
-    ) -> Result<bool> {
-        let result = sqlx::query(
-            "UPDATE release_approvals
-             SET decision = $1, comment = $2, decided_at = NOW()
-             WHERE release_request_id = $3 AND reviewer_id = $4 AND decision = 'pending'",
+    ) -> Result<Option<ReleaseRequestStatus>> {
+        let mut tx = self.pool.begin().await?;
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM release_requests WHERE id = $1 FOR UPDATE")
+                .bind(release_request_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if status != Some(ReleaseRequestStatus::PendingApproval.to_string()) {
+            return Ok(None);
+        }
+
+        let slots = sqlx::query(
+            "SELECT id, release_request_id, stage, reviewer_id, decision, comment, decided_at,
+                    created_at
+             FROM release_approvals WHERE release_request_id = $1 ORDER BY stage, created_at",
         )
+        .bind(release_request_id)
+        .fetch_all(&mut *tx)
+        .await?
+        .iter()
+        .map(row_to_release_approval)
+        .collect::<Result<Vec<_>>>()?;
+        let Some(slot) = open_slot_for(&slots, &reviewer.id) else {
+            return Ok(None);
+        };
+
+        sqlx::query(
+            "UPDATE release_approvals
+             SET reviewer_id = $1, reviewer_name = $2, reviewer_email = $3,
+                 decision = $4, comment = $5, decided_at = NOW()
+             WHERE id = $6",
+        )
+        .bind(&reviewer.id)
+        .bind(&reviewer.display_name)
+        .bind(&reviewer.email)
         .bind(decision.to_string())
         .bind(comment)
-        .bind(release_request_id)
-        .bind(reviewer_id)
-        .execute(&self.pool)
+        .bind(&slot.id)
+        .execute(&mut *tx)
         .await?;
-        Ok(result.rows_affected() > 0)
+
+        let open_slots = slots
+            .iter()
+            .filter(|slot| slot.decision == ReleaseApprovalDecision::Pending)
+            .count();
+        let next = status_after_review(&decision, open_slots);
+        sqlx::query("UPDATE release_requests SET status = $1, updated_at = NOW() WHERE id = $2")
+            .bind(next.to_string())
+            .bind(release_request_id)
+            .execute(&mut *tx)
+            .await?;
+
+        // The to-do is done for this reviewer, and for everyone once it is decided.
+        sqlx::query(
+            "UPDATE notifications SET read_at = NOW()
+             WHERE ref_id = $1 AND type = 'release_review_requested' AND read_at IS NULL
+               AND ($2 OR user_id = $3)",
+        )
+        .bind(release_request_id)
+        .bind(next != ReleaseRequestStatus::PendingApproval)
+        .bind(&reviewer.id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(Some(next))
     }
 
     pub async fn set_release_request_status(

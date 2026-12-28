@@ -295,6 +295,14 @@ pub struct ReleaseRequestSnapshot {
     pub approver_ids: Vec<String>,
     pub approver_names: Vec<String>,
     pub approver_emails: Vec<String>,
+    /// How many of the approvers have to approve. Filled in when a request is
+    /// read, from the number of approval slots it was created with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_approvals: Option<i32>,
+    /// Whether the requester may approve this request. Stored on submission as the
+    /// fallback for a deleted policy; `None` on requests older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_self_approval: Option<bool>,
     pub rollout_strategy: RolloutStrategy,
     pub rollback_policy: RollbackPolicy,
     pub affected_instance_count: i32,

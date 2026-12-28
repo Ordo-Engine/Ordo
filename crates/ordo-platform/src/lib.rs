@@ -115,6 +115,10 @@ pub async fn bootstrap_platform_store(store: &Arc<PlatformStore>) -> anyhow::Res
         tracing::warn!("backfill_project_rulesets_from_history failed: {}", e);
     }
 
+    if let Err(e) = store.notify_unnotified_release_approvers().await {
+        tracing::warn!("notify_unnotified_release_approvers failed: {}", e);
+    }
+
     match store.fail_stuck_queued_deployments().await {
         Ok(n) if n > 0 => tracing::warn!(
             count = n,

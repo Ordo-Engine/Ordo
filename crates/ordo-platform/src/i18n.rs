@@ -331,6 +331,15 @@ fn translate_known_error(status: StatusCode, message: &str, locale: Locale) -> O
             "发布策略定义的审批人数量不足以满足 min_approvals",
             "發佈策略定義的審批人數量不足以滿足 min_approvals",
         ),
+        (
+            StatusCode::BAD_REQUEST,
+            "Not enough approvers: this policy does not let you approve your own release request",
+        ) => tr(
+            locale,
+            "Not enough approvers: this policy does not let you approve your own release request",
+            "审批人不够：该策略不允许你批准自己提交的发布单",
+            "審批人不足：該策略不允許你批准自己提交的發佈單",
+        ),
         (StatusCode::BAD_REQUEST, "No release policy matched this project/environment target") => {
             tr(
                 locale,

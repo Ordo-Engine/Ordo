@@ -15,6 +15,7 @@ function normalize(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value).sort()) {
     if (isEditorOnly(key)) continue;
+    if (key === 'size' && 'stepIds' in value) continue; // a group's frame on the canvas
     const normalized = normalize((value as Record<string, unknown>)[key]);
     // Missing, null and empty mean the same thing here. The server fills in nulls.
     if (normalized == null) continue;

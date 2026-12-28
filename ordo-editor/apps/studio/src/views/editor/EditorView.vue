@@ -9,15 +9,18 @@ import { useProjectStore } from '@/stores/project';
 import { useCatalogStore } from '@/stores/catalog';
 import { useEnvironmentStore } from '@/stores/environment';
 import { useRbacStore } from '@/stores/rbac';
+import { useTestStore } from '@/stores/test';
 import ChangeHistoryPanel from '@/components/ChangeHistoryPanel.vue';
 import TestCasePanel from './TestCasePanel.vue';
+import RuleOutline from './RuleOutline.vue';
+import RunDock from './RunDock.vue';
 import AiSidebar from '@/components/project/AiSidebar.vue';
 import { rulesetHistoryApi, subRuleApi } from '@/api/platform-client';
 import DraftConflictDialog from '@/components/project/DraftConflictDialog.vue';
 import { materializeConceptsForExecution } from '@/utils/concepts';
 import { normalizeRuleset, stripRuntimeGeneratedArtifacts } from '@/utils/ruleset';
 import { redoIndex, rulesetContentKey, savedDraftIndex, undoIndex } from '@/utils/ruleset-history';
-import { getCurrentVersionDisplay, stripVersionSuffix } from '@/utils/ruleset-version';
+import { stripVersionSuffix } from '@/utils/ruleset-version';
 import type {
   AppendRulesetHistoryEntry,
   DraftConflictResponse,
@@ -28,10 +31,8 @@ import type {
 } from '@/api/types';
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next';
 import {
-  OrdoFormEditor,
   OrdoFlowEditor,
   OrdoDecisionTable,
-  OrdoExecutionPanel,
   createEmptyFlowDocument,
   createEmptyTableDocument,
   documentToRuleSet,
@@ -60,6 +61,7 @@ const projectStore = useProjectStore();
 const catalogStore = useCatalogStore();
 const environmentStore = useEnvironmentStore();
 const rbacStore = useRbacStore();
+const testStore = useTestStore();
 const { t } = useI18n();
 
 const LOCAL_HISTORY_LIMIT = 120;
@@ -76,7 +78,9 @@ const projectBase = computed(() => `/orgs/${orgId.value}/projects/${projectId.va
 // ── Editor mode — stored per-tab so switching tabs restores correct mode ─────
 const editorMode = ref<'form' | 'flow' | 'table'>('form');
 const tabModes = new Map<string, 'form' | 'flow' | 'table'>();
-const openMenu = ref<'file' | 'edit' | 'view' | 'window' | null>(null);
+// The rule list is a column on wide screens and a drawer on narrow ones.
+const showRuleList = ref(!window.matchMedia('(max-width: 1080px)').matches);
+const ruleFilter = ref('');
 const showHistoryPanel = ref(false);
 const showAiPanel = ref(false);
 const showKnowledgeAdvisorPanel = ref(false);
@@ -93,6 +97,8 @@ function switchToTab(name: string) {
 interface TabHistoryState {
   /** Oldest first. */
   entries: RulesetHistoryEntry[];
+  /** Snapshots written by releases, to compare the draft with what is live. */
+  releases: RulesetHistoryEntry[];
   currentIndex: number;
   loaded: boolean;
   loading: boolean;
@@ -111,10 +117,33 @@ function cloneRuleset(ruleset: RuleSet): RuleSet {
   return JSON.parse(JSON.stringify(ruleset));
 }
 
+// Canvas layout is stored with the rule but is not a rule change. It gets its own
+// status so that arranging a diagram neither marks the rule as modified nor
+// disappears without a word on reload.
+function serializeLayout(ruleset: RuleSet): string {
+  const metadata = ruleset.config.metadata ?? {};
+  return JSON.stringify([
+    Object.keys(metadata)
+      .filter((key) => key.startsWith('_flow'))
+      .sort()
+      .map((key) => [key, metadata[key]]),
+    ruleset.steps.map((step) => [step.id, step.position?.x, step.position?.y]),
+    (ruleset.groups ?? []).map((g) => [g.id, g.position?.x, g.position?.y, g.size]),
+  ]);
+}
+
+const savedLayouts = ref<Record<string, string>>({});
+
+function markSaved(name: string, ruleset: RuleSet) {
+  savedRulesetSnapshots.set(name, rulesetContentKey(ruleset));
+  savedLayouts.value[name] = serializeLayout(ruleset);
+}
+
 function getHistoryState(name: string): TabHistoryState {
   if (!historyStates.value[name]) {
     historyStates.value[name] = {
       entries: [],
+      releases: [],
       currentIndex: -1,
       loaded: false,
       loading: false,
@@ -393,6 +422,7 @@ function resetTabHistory(name: string) {
   }
   pendingHistoryEntries.delete(name);
   savedRulesetSnapshots.delete(name);
+  delete savedLayouts.value[name];
   delete historyStates.value[name];
 }
 
@@ -444,18 +474,18 @@ async function ensureHistoryLoaded(name: string, ruleset: RuleSet) {
     state.entries = loadedEntries;
     state.currentIndex = currentIndex;
   }
+  state.releases = loadedEntries.filter((entry) => entry.source === 'publish');
   state.loaded = true;
   state.loading = false;
   state.syncing = false;
 
   // A tab can come back with edits that were never saved. Those are not the
   // content to compare against: it stays unsaved until the next save.
-  if (!unsaved) savedRulesetSnapshots.set(name, rulesetContentKey(currentSnapshot));
+  if (!unsaved) markSaved(name, currentSnapshot);
 }
 
 // ── Execution panel ──────────────────────────────────────────────────────────
 const showExecution = ref(false);
-const executionHeight = ref(280);
 
 // ── Test case panel ───────────────────────────────────────────────────────────
 const showTests = ref(false);
@@ -463,15 +493,11 @@ const testsHeight = ref(280);
 
 function toggleTests() {
   showTests.value = !showTests.value;
-  if (showTests.value) showExecution.value = false;
 }
 
 function toggleExecution() {
   showExecution.value = !showExecution.value;
-  if (showExecution.value) {
-    showTests.value = false;
-    void hydrateActiveExecutionSubRules();
-  }
+  if (showExecution.value) void hydrateActiveExecutionSubRules();
 }
 
 // ── Execution trace overlay (for "show in flow") ─────────────────────────────
@@ -501,10 +527,19 @@ async function handleOpenSubRuleTrace(payload: {
   setEditorMode('flow');
 }
 
-function handleClearFlowTrace() {
+function clearFlowTrace() {
   executionTrace.value = null;
   flowTraceMode.value = false;
 }
+
+// Live result of the run panel: highlights the path without locking the canvas.
+function handleRunTrace(trace: ExecutionTraceData | null) {
+  executionTrace.value = trace;
+  flowTraceMode.value = false;
+}
+
+// A path belongs to the rule it ran on.
+watch(() => projectStore.activeTabName, clearFlowTrace);
 
 function handleShowAsFlow() {
   setEditorMode('flow');
@@ -575,12 +610,30 @@ const activePublishedVersion = computed(() =>
   stripVersionSuffix(activeRulesetMeta.value?.published_version)
 );
 
-const activeVersionDisplay = computed(() =>
-  getCurrentVersionDisplay(
-    activeHistoryEntries.value,
-    projectStore.activeTab?.ruleset.config.version
-  )
-);
+const publishedRuleset = computed<RuleSet | null>(() => {
+  const version = activePublishedVersion.value;
+  if (!version) return null;
+  const entry = [...(activeHistoryState.value?.releases ?? [])]
+    .reverse()
+    .find((item) => stripVersionSuffix(item.snapshot.config.version) === version);
+  if (!entry) return null;
+  try {
+    return materializeConceptsForExecution(
+      buildExecutableRuleset(normalizeRuleset(entry.snapshot, entry.ruleset_name)),
+      catalogStore.concepts
+    );
+  } catch {
+    return null;
+  }
+});
+
+const saveState = computed<'dirty' | 'layout' | 'saved'>(() => {
+  const tab = projectStore.activeTab;
+  if (!tab || saving.value) return 'saved';
+  if (tab.dirty) return 'dirty';
+  const layout = savedLayouts.value[tab.name];
+  return layout && layout !== serializeLayout(tab.ruleset) ? 'layout' : 'saved';
+});
 
 const requiresVersionBump = computed(
   () => !!activePublishedVersion.value && activePublishedVersion.value === activeDraftVersion.value
@@ -687,8 +740,6 @@ const activeSubRuleSuggestions = computed<SubRuleSuggestion[]>(() => {
   return analyzeSubRuleSuggestions(tab.ruleset).slice(0, 3);
 });
 
-const primarySubRuleSuggestion = computed(() => activeSubRuleSuggestions.value[0] ?? null);
-const secondarySubRuleSuggestions = computed(() => activeSubRuleSuggestions.value.slice(1));
 const pendingSubRuleSuggestionId = ref<string | null>(null);
 
 const activeDecisionContract = computed(() => {
@@ -1486,14 +1537,6 @@ const activeExecutableRulesetResult = computed<{
 
 const activeExecutableRuleset = computed(() => activeExecutableRulesetResult.value.ruleset);
 const conceptExecutionError = computed(() => activeExecutableRulesetResult.value.error);
-const executionPanelRuleset = computed<RuleSet>(() => {
-  return (
-    activeExecutableRuleset.value ??
-    projectStore.activeTab?.ruleset ??
-    documentToRuleSet(createEmptyFlowDocument())
-  );
-});
-
 async function fetchSubRuleDraftForExecution(ref: SubRuleExecutionRef) {
   if (!auth.token || !orgId.value || !projectId.value) return;
   if (getSubRuleDraftForExecution(ref)) return;
@@ -2078,25 +2121,8 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
-function closeMenus() {
-  openMenu.value = null;
-}
-
-function toggleMenu(menu: 'file' | 'edit' | 'view' | 'window') {
-  openMenu.value = openMenu.value === menu ? null : menu;
-}
-
-function hoverMenu(menu: 'file' | 'edit' | 'view' | 'window') {
-  if (openMenu.value) {
-    openMenu.value = menu;
-  }
-}
-
 function onDocumentPointerDown(event: MouseEvent) {
   const target = event.target as HTMLElement | null;
-  if (!target?.closest('.editor-menubar')) {
-    closeMenus();
-  }
   if (!target?.closest('.knowledge-dock') && !target?.closest('.knowledge-dock__panel')) {
     showKnowledgeAdvisorPanel.value = false;
   }
@@ -2106,9 +2132,66 @@ function toggleKnowledgeAdvisorPanel() {
   showKnowledgeAdvisorPanel.value = !showKnowledgeAdvisorPanel.value;
 }
 
-function runMenuAction(action: () => void) {
-  closeMenus();
-  action();
+const visibleRulesets = computed(() => {
+  const query = ruleFilter.value.trim().toLowerCase();
+  return projectStore.rulesets.filter((rs) => !query || rs.name.toLowerCase().includes(query));
+});
+
+function closeRuleListOnNarrow() {
+  if (window.matchMedia('(max-width: 1080px)').matches) showRuleList.value = false;
+}
+
+const MODES = ['form', 'flow', 'table'] as const;
+
+// Less frequent actions share one menu; everything used daily stays on the bar.
+const moreOptions = computed(() => {
+  const options: { content: string; value: string; theme?: 'error'; divider?: boolean }[] = [
+    { content: t('menuBar.history'), value: 'history' },
+    { content: t('ai.title'), value: 'ai' },
+  ];
+  if (canEdit.value) {
+    for (const item of activeSubRuleSuggestions.value) {
+      options.push({
+        content: t('workbench.extract', { name: item.entryName, count: item.stepCount }),
+        value: `extract:${item.id}`,
+      });
+    }
+  }
+  if (canAdmin.value && projectStore.activeTab?.kind !== 'sub_rule') {
+    options[options.length - 1].divider = true;
+    options.push({ content: t('editor.deleteTitle'), value: 'delete', theme: 'error' });
+  }
+  return options;
+});
+
+function onMore(value: string) {
+  if (value === 'history') {
+    showHistoryPanel.value = !showHistoryPanel.value;
+    historyPanelCollapsed.value = false;
+  } else if (value === 'ai') {
+    showAiPanel.value = !showAiPanel.value;
+  } else if (value === 'delete') {
+    if (projectStore.activeTab) handleDeleteRuleset(projectStore.activeTab.name);
+  } else if (value.startsWith('extract:')) {
+    const id = value.slice('extract:'.length);
+    const suggestion = activeSubRuleSuggestions.value.find((item) => item.id === id);
+    if (suggestion) requestSuggestedSubRuleExtraction(suggestion);
+  }
+}
+
+async function saveRunAsCase(payload: { input: Record<string, unknown>; code: string }) {
+  const tab = projectStore.activeTab;
+  if (!tab) return;
+  try {
+    await testStore.createTest(projectId.value, tab.name, {
+      name: `${payload.code} · ${new Date().toLocaleTimeString()}`,
+      input: payload.input,
+      expect: { code: payload.code },
+    });
+    MessagePlugin.success(t('workbench.caseSaved'));
+  } catch (error: any) {
+    MessagePlugin.error(error.message || t('editor.saveFailed'));
+  }
 }
 
 onMounted(() => document.addEventListener('keydown', onKeydown));
@@ -2171,16 +2254,17 @@ function applyRulesetChange(ruleset: RuleSet, actionOverride?: string) {
   const tab = projectStore.activeTab;
   if (!tab) return;
 
+  // Auto-layout and canvas preferences aren't edits worth an undo step, and they
+  // must not turn a decision table into a plain flow.
+  const layoutOnly =
+    !actionOverride && rulesetContentKey(tab.ruleset) === rulesetContentKey(ruleset);
   const incomingRuleset =
-    editorMode.value === 'flow' ? stripDecisionTableMetadata(ruleset) : ruleset;
+    editorMode.value === 'flow' && !layoutOnly ? stripDecisionTableMetadata(ruleset) : ruleset;
   const { ruleset: normalizedRuleset, refsToCreate } = normalizeSubRuleReferences(
     tab.name,
     incomingRuleset
   );
   const action = actionOverride ?? buildHistoryAction(tab.ruleset, normalizedRuleset);
-  // Auto-layout and canvas preferences aren't edits worth an undo step.
-  const layoutOnly =
-    !actionOverride && rulesetContentKey(tab.ruleset) === rulesetContentKey(normalizedRuleset);
   updateRulesetState(tab.name, normalizedRuleset);
   if (!layoutOnly) scheduleEditHistoryEntry(tab.name, normalizedRuleset, action);
 
@@ -2626,7 +2710,7 @@ async function handleSave(name: string) {
     }
     const tab = projectStore.openTabs.find((item) => item.name === name);
     if (tab) {
-      savedRulesetSnapshots.set(name, rulesetContentKey(tab.ruleset));
+      markSaved(name, tab.ruleset);
       projectStore.setTabRuleset(name, cloneRuleset(tab.ruleset), false);
       if (tab.kind === 'sub_rule') {
         await refreshSubRuleAssets();
@@ -2657,7 +2741,7 @@ async function resolveConflictUseServer() {
   }
 
   tab.draft_seq = conflict.serverSeq;
-  savedRulesetSnapshots.set(conflict.rulesetName, rulesetContentKey(conflict.serverDraft));
+  markSaved(conflict.rulesetName, conflict.serverDraft);
   projectStore.setTabRuleset(conflict.rulesetName, cloneRuleset(conflict.serverDraft), false);
   syncDecisionTableFromRuleset(conflict.rulesetName, conflict.serverDraft);
   conflictState.value = null;
@@ -2855,11 +2939,14 @@ onUnmounted(() => {
 <template>
   <div class="editor-shell">
     <!-- ── Left sidebar: ruleset list ── -->
-    <aside class="ruleset-sidebar">
+    <aside v-show="showRuleList" class="ruleset-sidebar">
       <div class="ruleset-sidebar__header">
-        <span class="ruleset-sidebar__title">
-          {{ projectStore.currentProject?.name ?? t('editor.newRuleset') }}
-        </span>
+        <input
+          v-model="ruleFilter"
+          type="search"
+          :placeholder="t('workbench.filterRules')"
+          :aria-label="t('workbench.filterRules')"
+        />
       </div>
 
       <div class="ruleset-sidebar__list">
@@ -2882,12 +2969,17 @@ onUnmounted(() => {
             {{ t('editor.noRulesets') }}
           </div>
           <div
-            v-for="rs in projectStore.rulesets"
+            v-for="rs in visibleRulesets"
             :key="rs.name"
             class="ruleset-item"
             :class="{ 'is-active': rs.name === projectStore.activeTabName }"
-            @click="openRuleset(rs.name)"
-            @contextmenu.prevent="() => {}"
+            role="button"
+            tabindex="0"
+            @keydown.enter="openRuleset(rs.name)"
+            @click="
+              openRuleset(rs.name);
+              closeRuleListOnNarrow();
+            "
           >
             <t-icon name="file-code" size="14px" class="ruleset-item__icon" />
             <span class="ruleset-item__name">{{ rs.name }}</span>
@@ -2896,14 +2988,6 @@ onUnmounted(() => {
               class="ruleset-item__dot"
               :title="t('editor.unsaved')"
             />
-            <button
-              v-if="canAdmin"
-              class="ruleset-item__del"
-              :title="t('editor.deleteTitle')"
-              @click.stop="handleDeleteRuleset(rs.name)"
-            >
-              <t-icon name="close" size="12px" />
-            </button>
           </div>
         </section>
 
@@ -2947,145 +3031,87 @@ onUnmounted(() => {
       </div>
     </aside>
 
+    <div v-show="showRuleList" class="ruleset-backdrop" @click="showRuleList = false" />
+
     <!-- ── Main area ── -->
     <div class="editor-main">
-      <div class="editor-menubar" v-if="projectStore.openTabs.length > 0">
-        <div class="editor-menu" @mouseenter="hoverMenu('file')">
-          <button
-            class="editor-menu__trigger"
-            :class="{ 'is-open': openMenu === 'file' }"
-            @click="toggleMenu('file')"
-          >
-            {{ t('menuBar.file') }}
-          </button>
-          <div v-if="openMenu === 'file'" class="editor-menu__dropdown">
-            <button
-              class="editor-menu__item"
+      <header v-if="projectStore.activeTab" class="bench">
+        <button
+          class="bench__icon"
+          :aria-pressed="showRuleList"
+          :aria-label="t('workbench.toggleList')"
+          :title="t('workbench.toggleList')"
+          @click="showRuleList = !showRuleList"
+        >
+          <t-icon name="view-list" size="15px" />
+        </button>
+        <h1 class="bench__name" :title="projectStore.activeTab.name">
+          {{ activeSubRuleName ?? projectStore.activeTab.name }}
+        </h1>
+        <div class="bench__version">
+          <label>
+            <span>{{ t('workbench.draft') }}</span>
+            <input
+              :value="activeDraftVersion"
               :disabled="!canEdit"
-              @click="runMenuAction(() => (showCreate = true))"
-            >
-              <span>{{ t('menuBar.newRuleset') }}</span>
-            </button>
-            <button
-              class="editor-menu__item"
-              :disabled="!canEdit || !projectStore.activeTab"
-              @click="
-                runMenuAction(
-                  () => projectStore.activeTab && handleSave(projectStore.activeTab.name)
-                )
+              placeholder="1.0.0"
+              class="toolbar-version__input"
+              :aria-label="t('common.version')"
+              :title="
+                requiresVersionBump
+                  ? t('editor.versionBumpOnSave', { version: activePublishedVersion })
+                  : undefined
               "
-            >
-              <span>{{ t('menuBar.save') }}</span>
-              <span class="editor-menu__shortcut">Ctrl+S</span>
-            </button>
-            <button
-              class="editor-menu__item"
-              :disabled="!canPublish || !projectStore.activeTab"
-              @click="runMenuAction(openReleaseCenter)"
-            >
-              <span>{{ t('releaseCenter.createRequest') }}</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="editor-menu" @mouseenter="hoverMenu('edit')">
-          <button
-            class="editor-menu__trigger"
-            :class="{ 'is-open': openMenu === 'edit' }"
-            @click="toggleMenu('edit')"
+              @input="handleVersionChange"
+            />
+          </label>
+          <i18n-t
+            v-if="activePublishedVersion"
+            keypath="workbench.online"
+            tag="span"
+            scope="global"
+            class="bench__online"
           >
-            {{ t('menuBar.edit') }}
-          </button>
-          <div v-if="openMenu === 'edit'" class="editor-menu__dropdown">
-            <button
-              class="editor-menu__item"
-              :disabled="!canUndoHistory"
-              @click="runMenuAction(undoHistory)"
+            <template #version
+              ><code>{{ activePublishedVersion }}</code></template
             >
-              <span>{{ t('menuBar.undo') }}</span>
-              <span class="editor-menu__shortcut">Ctrl+Z</span>
-            </button>
-            <button
-              class="editor-menu__item"
-              :disabled="!canRedoHistory"
-              @click="runMenuAction(redoHistory)"
-            >
-              <span>{{ t('menuBar.redo') }}</span>
-              <span class="editor-menu__shortcut">Ctrl+Shift+Z</span>
-            </button>
-          </div>
+          </i18n-t>
+          <span class="bench__state" :class="`is-${saveState}`" role="status">
+            {{ t(`workbench.state.${saveState}`) }}
+          </span>
         </div>
 
-        <div class="editor-menu" @mouseenter="hoverMenu('view')">
+        <div class="bench__modes" role="group" :aria-label="t('menuBar.view')">
           <button
-            class="editor-menu__trigger"
-            :class="{ 'is-open': openMenu === 'view' }"
-            @click="toggleMenu('view')"
+            v-for="mode in MODES"
+            :key="mode"
+            class="mode-btn"
+            :aria-pressed="editorMode === mode"
+            @click="setEditorMode(mode)"
           >
-            {{ t('menuBar.view') }}
+            {{ t(`workbench.mode.${mode}`) }}
           </button>
-          <div v-if="openMenu === 'view'" class="editor-menu__dropdown">
-            <button
-              class="editor-menu__item"
-              :disabled="editorMode === 'form'"
-              @click="runMenuAction(() => setEditorMode('form'))"
-            >
-              <span>{{ t('editor.formMode') }}</span>
-            </button>
-            <button
-              class="editor-menu__item"
-              :disabled="editorMode === 'flow'"
-              @click="runMenuAction(() => setEditorMode('flow'))"
-            >
-              <span>{{ t('editor.flowMode') }}</span>
-            </button>
-            <button
-              class="editor-menu__item"
-              :disabled="editorMode === 'table'"
-              @click="runMenuAction(() => setEditorMode('table'))"
-            >
-              <span>{{ t('editor.tableMode') }}</span>
-            </button>
-          </div>
         </div>
 
-        <div class="editor-menu" @mouseenter="hoverMenu('window')">
+        <div class="bench__actions">
           <button
-            class="editor-menu__trigger"
-            :class="{ 'is-open': openMenu === 'window' }"
-            @click="toggleMenu('window')"
+            class="bench__icon"
+            :disabled="!canUndoHistory"
+            :aria-label="t('menuBar.undo')"
+            :title="t('menuBar.undo')"
+            @click="undoHistory"
           >
-            {{ t('menuBar.window') }}
+            <t-icon name="rollback" size="15px" />
           </button>
-          <div v-if="openMenu === 'window'" class="editor-menu__dropdown">
-            <button
-              class="editor-menu__item"
-              @click="
-                runMenuAction(() => {
-                  showHistoryPanel = !showHistoryPanel;
-                  if (showHistoryPanel) historyPanelCollapsed = false;
-                })
-              "
-            >
-              <span>{{ t('menuBar.history') }}</span>
-              <t-icon v-if="showHistoryPanel" name="check" size="13px" />
-            </button>
-            <button
-              class="editor-menu__item"
-              @click="runMenuAction(() => (showAiPanel = !showAiPanel))"
-            >
-              <span>{{ t('ai.title') }}</span>
-              <t-icon v-if="showAiPanel" name="check" size="13px" />
-            </button>
-            <button class="editor-menu__item" @click="runMenuAction(() => toggleExecution())">
-              <span>{{ t('menuBar.executionPanel') }}</span>
-              <t-icon v-if="showExecution" name="check" size="13px" />
-            </button>
-          </div>
-        </div>
-
-        <div class="editor-menubar__spacer" />
-        <div class="editor-menubar__right" v-if="projectStore.activeTab">
+          <button
+            class="bench__icon"
+            :disabled="!canRedoHistory"
+            :aria-label="t('menuBar.redo')"
+            :title="t('menuBar.redo')"
+            @click="redoHistory"
+          >
+            <t-icon name="rollfront" size="15px" />
+          </button>
           <div
             v-if="knowledgeAdvisorVisible"
             class="knowledge-dock"
@@ -3105,24 +3131,12 @@ onUnmounted(() => {
               <span class="knowledge-dock__mark">
                 <t-icon name="layers" size="13px" />
               </span>
-              <span class="knowledge-dock__label">{{ t('knowledgeAdvisor.title') }}</span>
-              <span class="knowledge-dock__stat">
-                {{
-                  t('knowledgeAdvisor.fieldsStat', {
-                    count: activeKnowledgeAnalysis?.referencedFields.length ?? 0,
-                  })
-                }}
-              </span>
+              <span class="knowledge-dock__label">{{ t('workbench.fields') }}</span>
               <span
-                class="knowledge-dock__contract"
-                :class="{ 'is-warn': !activeKnowledgeAnalysis?.hasContract }"
+                v-if="activeKnowledgeAnalysis?.missingFields.length"
+                class="knowledge-dock__stat"
+                >{{ activeKnowledgeAnalysis.missingFields.length }}</span
               >
-                {{
-                  activeKnowledgeAnalysis?.hasContract
-                    ? t('knowledgeAdvisor.contractReady')
-                    : t('knowledgeAdvisor.contractMissing')
-                }}
-              </span>
               <t-icon class="knowledge-dock__chevron" name="chevron-down" size="12px" />
             </button>
             <div
@@ -3192,36 +3206,48 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div class="menubar-divider" />
-          <div class="toolbar-version toolbar-version--menubar">
-            <label>{{ t('common.version') }}</label>
-            <input
-              :value="activeDraftVersion"
-              :disabled="!canEdit"
-              placeholder="1.0.0"
-              class="ordo-input-base toolbar-version__input"
-              @input="handleVersionChange"
-            />
-            <t-tag size="small" theme="primary" variant="light" class="toolbar-version__tag">
-              v{{ activeVersionDisplay }}
-            </t-tag>
-            <t-tag
-              v-if="activePublishedVersion"
-              size="small"
-              variant="light"
-              class="toolbar-version__tag toolbar-version__tag--published"
+          <t-dropdown
+            trigger="click"
+            placement="bottom-right"
+            :max-column-width="360"
+            :options="moreOptions"
+            @click="(o: any) => onMore(o.value)"
+          >
+            <button
+              class="bench__icon"
+              :aria-label="t('workbench.more')"
+              :title="t('workbench.more')"
             >
-              {{ t('editor.publishedVersionTag', { version: activePublishedVersion }) }}
-            </t-tag>
-            <span v-if="requiresVersionBump" class="toolbar-version__warning">
-              {{ t('editor.versionBumpOnSave', { version: activePublishedVersion }) }}
-            </span>
-          </div>
+              <t-icon name="ellipsis" size="16px" />
+            </button>
+          </t-dropdown>
+          <button class="bench__btn" :aria-pressed="showTests" @click="toggleTests">
+            {{ t('workbench.tests') }}
+          </button>
+          <button class="bench__btn" :aria-pressed="showExecution" @click="toggleExecution">
+            {{ t('workbench.run') }}
+          </button>
+          <button
+            v-if="canEdit"
+            class="bench__btn toolbar-btn--save"
+            :class="{ 'is-due': saveState !== 'saved' }"
+            :disabled="saving"
+            @click="handleSave(projectStore.activeTab.name)"
+          >
+            {{ t('common.save') }}
+          </button>
+          <button
+            v-if="canPublish && projectStore.activeTab.kind !== 'sub_rule'"
+            class="bench__btn is-primary"
+            @click="openReleaseCenter"
+          >
+            {{ t('workbench.release') }}
+          </button>
         </div>
-      </div>
+      </header>
 
-      <!-- Tabs bar -->
-      <div class="editor-tabs" v-if="projectStore.openTabs.length > 0">
+      <!-- One open rule needs no tab strip. -->
+      <div v-if="projectStore.openTabs.length > 1" class="editor-tabs">
         <div
           v-for="tab in projectStore.openTabs"
           :key="tab.name"
@@ -3229,101 +3255,22 @@ onUnmounted(() => {
           :class="{ 'is-active': tab.name === projectStore.activeTabName }"
           @click="switchToTab(tab.name)"
         >
-          <t-icon
-            :name="tab.kind === 'sub_rule' ? 'git-branch' : 'file-code'"
-            size="13px"
-            class="tab-icon"
-          />
           <span class="tab-name">{{
             tab.name.startsWith('§') ? tab.name.slice(1) : tab.name
           }}</span>
-          <t-tag
-            v-if="tab.kind === 'sub_rule'"
-            size="small"
-            variant="light"
-            theme="warning"
-            class="tab-kind-badge"
-            >sub</t-tag
-          >
           <span v-if="tab.dirty" class="tab-dot" :title="t('editor.unsaved')" />
           <button
             class="tab-close"
+            :aria-label="t('editor.close')"
             @click.stop="handleCloseTab(tab.name)"
-            :title="t('editor.close')"
           >
             <t-icon name="close" size="12px" />
-          </button>
-        </div>
-
-        <!-- Mode switcher + actions on the right -->
-        <div class="editor-tabs__spacer" />
-        <div class="editor-tabs__actions" v-if="projectStore.activeTab">
-          <div class="mode-switch">
-            <button
-              class="mode-btn"
-              :class="{ 'is-active': editorMode === 'form' }"
-              @click="setEditorMode('form')"
-              :title="t('editor.formMode')"
-            >
-              <t-icon name="view-list" size="14px" />
-            </button>
-            <button
-              class="mode-btn"
-              :class="{ 'is-active': editorMode === 'flow' }"
-              @click="setEditorMode('flow')"
-              :title="t('editor.flowMode')"
-            >
-              <t-icon name="view-module" size="14px" />
-            </button>
-            <button
-              class="mode-btn"
-              :class="{ 'is-active': editorMode === 'table' }"
-              @click="setEditorMode('table')"
-              :title="t('editor.tableMode')"
-            >
-              <t-icon name="table" size="14px" />
-            </button>
-          </div>
-          <div class="tab-divider" />
-          <button
-            class="toolbar-btn"
-            :class="{ 'is-active': showExecution }"
-            :title="t('editor.execPanel')"
-            @click="toggleExecution"
-          >
-            <t-icon name="play-circle" size="15px" />
-          </button>
-          <button
-            class="toolbar-btn"
-            :class="{ 'is-active': showTests }"
-            :title="t('test.panel.title')"
-            @click="toggleTests"
-          >
-            <t-icon name="task-checked" size="15px" />
-          </button>
-          <button
-            v-if="canEdit"
-            class="toolbar-btn toolbar-btn--save"
-            :class="{ 'is-loading': saving }"
-            :title="t('editor.saveTitle')"
-            @click="projectStore.activeTab && handleSave(projectStore.activeTab.name)"
-          >
-            <t-icon name="save" size="15px" />
-          </button>
-          <button
-            v-if="canPublish"
-            class="toolbar-btn toolbar-btn--publish"
-            :disabled="projectStore.activeTab.kind === 'sub_rule'"
-            :title="t('releaseCenter.createRequest')"
-            @click="openReleaseCenter"
-          >
-            <t-icon name="upload" size="15px" />
           </button>
         </div>
       </div>
 
       <!-- Empty state (no tab open) -->
-      <div v-if="projectStore.openTabs.length === 0" class="editor-empty">
+      <div v-if="!projectStore.activeTab" class="editor-empty">
         <div class="editor-empty__inner">
           <t-icon name="file-code" size="48px" class="editor-empty__icon" />
           <p class="editor-empty__title">{{ t('editor.emptyHint') }}</p>
@@ -3334,157 +3281,83 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Editor area + execution panel -->
+      <!-- Editor area with the run panel beside it -->
       <div v-else class="editor-body">
-        <div
-          class="editor-canvas"
-          :style="
-            showExecution
-              ? { flex: 'none', height: `calc(100% - ${executionHeight}px - 2px)` }
-              : showTests
-                ? { flex: 'none', height: `calc(100% - ${testsHeight}px - 2px)` }
-                : {}
-          "
-        >
-          <template v-if="projectStore.activeTab">
-            <div class="editor-view-shell">
-              <div
-                v-if="canEdit && primarySubRuleSuggestion"
-                class="sub-rule-advisor"
-                role="region"
-                :aria-label="t('subRules.suggestionsTitle')"
-              >
-                <button
-                  type="button"
-                  class="sub-rule-advisor__primary"
-                  :class="{
-                    'is-pending': pendingSubRuleSuggestionId === primarySubRuleSuggestion.id,
-                  }"
-                  @click="requestSuggestedSubRuleExtraction(primarySubRuleSuggestion)"
-                >
-                  <span class="sub-rule-advisor__mark">
+        <div class="editor-stage">
+          <div class="editor-canvas">
+            <template v-if="projectStore.activeTab">
+              <div class="editor-view-shell">
+                <div v-if="activeSubRuleName" class="sub-rule-focus-strip">
+                  <div class="sub-rule-focus-strip__main">
                     <t-icon name="git-branch" size="15px" />
-                  </span>
-                  <span class="sub-rule-advisor__copy">
-                    <span class="sub-rule-advisor__eyebrow">
-                      {{ t('subRules.suggestionsTitle') }}
+                    <span class="sub-rule-focus-strip__title">
+                      {{ t('subRules.focusTitle', { name: activeSubRuleName }) }}
                     </span>
-                    <span class="sub-rule-advisor__title">
-                      {{ primarySubRuleSuggestion.title }}
-                    </span>
-                    <span class="sub-rule-advisor__meta">
-                      {{
-                        t('subRules.suggestionSteps', {
-                          count: primarySubRuleSuggestion.stepCount,
-                        })
-                      }}
-                      · {{ primarySubRuleSuggestion.entryName }}
-                    </span>
-                  </span>
-                  <span class="sub-rule-advisor__cta">
-                    <t-icon name="chevron-right" size="13px" />
-                    {{ t('subRules.suggestionCta') }}
-                  </span>
-                </button>
-                <div v-if="secondarySubRuleSuggestions.length" class="sub-rule-advisor__alternates">
+                    <span class="sub-rule-focus-strip__desc">{{ t('subRules.focusDesc') }}</span>
+                  </div>
                   <button
-                    v-for="suggestion in secondarySubRuleSuggestions"
-                    :key="suggestion.id"
-                    type="button"
-                    class="sub-rule-advisor__chip"
-                    :class="{ 'is-pending': pendingSubRuleSuggestionId === suggestion.id }"
-                    :title="suggestion.description"
-                    @click="requestSuggestedSubRuleExtraction(suggestion)"
+                    v-if="activeSubRuleParentName"
+                    class="sub-rule-focus-strip__back"
+                    @click="returnToSubRuleParent"
                   >
-                    <span>{{ suggestion.title }}</span>
-                    <small>{{
-                      t('subRules.suggestionSteps', { count: suggestion.stepCount })
-                    }}</small>
+                    <t-icon name="rollback" size="14px" />
+                    {{ t('subRules.returnParent') }}
                   </button>
                 </div>
+                <!-- Form mode -->
+                <RuleOutline
+                  v-if="editorMode === 'form'"
+                  :model-value="projectStore.activeTab.ruleset"
+                  :disabled="!canEdit"
+                  :managed-sub-rules="subRuleAssetOptions"
+                  :suggestions="catalogFieldSuggestions"
+                  :path="showExecution ? executionTrace?.path : undefined"
+                  @update:model-value="handleRulesetChange"
+                  @open-sub-rule="handleOpenSubRule"
+                />
+                <!-- Flow mode -->
+                <OrdoFlowEditor
+                  v-else-if="editorMode === 'flow'"
+                  :model-value="projectStore.activeTab.ruleset"
+                  :disabled="!canEdit"
+                  :managed-sub-rules="subRuleAssetOptions"
+                  :suggestions="catalogFieldSuggestions"
+                  :execution-trace="executionTrace"
+                  :execution-ruleset="activeExecutableRuleset"
+                  :trace-mode="flowTraceMode"
+                  @update:model-value="handleRulesetChange"
+                  @open-sub-rule="handleOpenSubRule"
+                  @extract-sub-rule="handleExtractSubRule"
+                  @extract-sub-rule-invalid="handleExtractSubRuleInvalid"
+                />
+                <!-- Decision table mode -->
+                <OrdoDecisionTable
+                  v-else-if="editorMode === 'table' && activeDecisionTable"
+                  :model-value="activeDecisionTable"
+                  :schema="catalogStore.schemaFields"
+                  :disabled="!canEdit"
+                  @update:model-value="handleTableChange"
+                  @show-as-flow="handleShowAsFlow"
+                />
               </div>
-              <div v-if="activeSubRuleName" class="sub-rule-focus-strip">
-                <div class="sub-rule-focus-strip__main">
-                  <t-icon name="git-branch" size="15px" />
-                  <span class="sub-rule-focus-strip__title">
-                    {{ t('subRules.focusTitle', { name: activeSubRuleName }) }}
-                  </span>
-                  <span class="sub-rule-focus-strip__desc">{{ t('subRules.focusDesc') }}</span>
-                </div>
-                <button
-                  v-if="activeSubRuleParentName"
-                  class="sub-rule-focus-strip__back"
-                  @click="returnToSubRuleParent"
-                >
-                  <t-icon name="rollback" size="14px" />
-                  {{ t('subRules.returnParent') }}
-                </button>
-              </div>
-              <!-- Form mode -->
-              <OrdoFormEditor
-                v-if="editorMode === 'form'"
-                :model-value="projectStore.activeTab.ruleset"
-                :disabled="!canEdit"
-                :managed-sub-rules="subRuleAssetOptions"
-                :suggestions="catalogFieldSuggestions"
-                :input-schema="
-                  catalogStore.schemaFields.length ? catalogStore.schemaFields : undefined
-                "
-                @update:model-value="handleRulesetChange"
-                @open-sub-rule="handleOpenSubRule"
-              />
-              <!-- Flow mode -->
-              <OrdoFlowEditor
-                v-else-if="editorMode === 'flow'"
-                :model-value="projectStore.activeTab.ruleset"
-                :disabled="!canEdit"
-                :managed-sub-rules="subRuleAssetOptions"
-                :suggestions="catalogFieldSuggestions"
-                :execution-trace="executionTrace"
-                :execution-ruleset="activeExecutableRuleset"
-                :trace-mode="flowTraceMode"
-                @update:model-value="handleRulesetChange"
-                @open-sub-rule="handleOpenSubRule"
-                @extract-sub-rule="handleExtractSubRule"
-                @extract-sub-rule-invalid="handleExtractSubRuleInvalid"
-              />
-              <!-- Decision table mode -->
-              <OrdoDecisionTable
-                v-else-if="editorMode === 'table' && activeDecisionTable"
-                :model-value="activeDecisionTable"
-                :schema="catalogStore.schemaFields"
-                :disabled="!canEdit"
-                @update:model-value="handleTableChange"
-                @show-as-flow="handleShowAsFlow"
-              />
-            </div>
-          </template>
-        </div>
-
-        <!-- Execution panel -->
-        <div
-          v-if="showExecution && projectStore.activeTab"
-          class="execution-panel-wrap"
-          :style="{ height: executionHeight + 'px' }"
-        >
-          <OrdoExecutionPanel
-            v-if="!subRuleHydrationLoading && !subRuleHydrationError && !conceptExecutionError"
-            :ruleset="executionPanelRuleset"
-            :visible="showExecution"
-            :height="executionHeight"
-            local-only
-            @update:visible="showExecution = $event"
-            @update:height="executionHeight = $event"
-            @show-in-flow="handleShowInFlow"
-            @clear-flow-trace="handleClearFlowTrace"
-          />
-          <div v-else class="execution-panel-loading">
-            <t-loading v-if="subRuleHydrationLoading && !conceptExecutionError" size="small" />
-            <t-icon v-else name="error-circle" size="18px" />
-            <span>{{
-              conceptExecutionError || subRuleHydrationError || t('subRules.executionHydrating')
-            }}</span>
+            </template>
           </div>
+
+          <RunDock
+            v-if="showExecution && projectStore.activeTab"
+            :name="projectStore.activeTab.name"
+            :ruleset="activeExecutableRuleset"
+            :published="publishedRuleset"
+            :published-version="activePublishedVersion"
+            :fields="activeKnowledgeAnalysis?.referencedFields ?? []"
+            :busy="subRuleHydrationLoading"
+            :problem="conceptExecutionError || subRuleHydrationError"
+            :can-save-case="canEdit && projectStore.activeTab.kind !== 'sub_rule'"
+            @close="showExecution = false"
+            @trace="handleRunTrace"
+            @show-flow="setEditorMode('flow')"
+            @save-case="saveRunAsCase"
+          />
         </div>
 
         <!-- Test case panel -->
@@ -3507,7 +3380,7 @@ onUnmounted(() => {
         v-if="projectStore.activeTab && showHistoryPanel"
         class="history-panel-wrap"
         :style="{
-          bottom: (showExecution ? executionHeight : showTests ? testsHeight : 0) + 20 + 'px',
+          bottom: (showTests ? testsHeight : 0) + 20 + 'px',
         }"
       >
         <ChangeHistoryPanel
@@ -3657,33 +3530,15 @@ onUnmounted(() => {
 .ruleset-sidebar {
   width: 200px;
   flex-shrink: 0;
-  background: var(--ordo-bg-panel);
+  background: var(--ordo-bg-app);
   border-right: 1px solid var(--ordo-border-color);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-.ruleset-sidebar__header {
-  height: 36px;
-  padding: 0 8px 0 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--ordo-border-color);
-  flex-shrink: 0;
-}
-
-.ruleset-sidebar__title {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--ordo-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
+.ruleset-backdrop {
+  display: none;
 }
 
 .sidebar-btn {
@@ -3728,10 +3583,8 @@ onUnmounted(() => {
   min-height: 28px;
   padding: 0 8px 0 12px;
   color: var(--ordo-text-tertiary);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .sidebar-empty {
@@ -3752,11 +3605,10 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
+  padding: 4px 12px;
   cursor: pointer;
-  border-radius: 0;
   font-size: 13px;
-  color: var(--ordo-text-secondary);
+  color: var(--ordo-text-primary);
   position: relative;
   user-select: none;
 }
@@ -3767,12 +3619,9 @@ onUnmounted(() => {
 }
 
 .ruleset-item.is-active {
-  background: var(--ordo-active-bg);
-  color: var(--ordo-text-primary);
-}
-
-.ruleset-item--sub-rule.is-active {
-  background: rgba(184, 118, 31, 0.12);
+  background: var(--ordo-bg-pressed);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--ordo-accent);
 }
 
 .ruleset-item__icon {
@@ -3786,7 +3635,7 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
 }
 
 .ruleset-item__alias {
@@ -3795,8 +3644,8 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--ordo-text-tertiary);
-  font-size: 10px;
-  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-family: var(--ordo-font-mono);
 }
 
 .ruleset-item__dot {
@@ -3807,30 +3656,6 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.ruleset-item__del {
-  display: none;
-  width: 18px;
-  height: 18px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  color: var(--ordo-text-tertiary);
-  border-radius: 3px;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.ruleset-item:hover .ruleset-item__del {
-  display: flex;
-}
-
-.ruleset-item__del:hover {
-  background: rgba(255, 80, 80, 0.15);
-  color: #e34d59;
-}
-
-/* ── Main ── */
 .editor-main {
   flex: 1;
   display: flex;
@@ -3838,166 +3663,6 @@ onUnmounted(() => {
   overflow: hidden;
   min-width: 0;
   position: relative;
-}
-
-.editor-menubar {
-  height: 30px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 8px;
-  background: var(--ordo-bg-panel);
-  border-bottom: 1px solid var(--ordo-border-color);
-  flex-shrink: 0;
-  position: relative;
-  z-index: 20;
-}
-
-.editor-menu {
-  position: relative;
-  flex: 0 0 auto;
-}
-
-.editor-menubar__spacer {
-  flex: 1;
-  min-width: 16px;
-}
-
-.editor-menubar__right {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex: 0 1 auto;
-}
-
-.menubar-divider {
-  width: 1px;
-  height: 16px;
-  background: var(--ordo-border-color);
-  flex: 0 0 auto;
-}
-
-.editor-menu__trigger {
-  height: 24px;
-  border: none;
-  background: transparent;
-  color: var(--ordo-text-secondary);
-  padding: 0 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.editor-menu__trigger:hover,
-.editor-menu__trigger.is-open {
-  background: var(--ordo-hover-bg);
-  color: var(--ordo-text-primary);
-}
-
-.editor-menu__dropdown {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  min-width: 220px;
-  padding: 6px;
-  border-radius: 10px;
-  background: var(--ordo-bg-panel);
-  border: 1px solid var(--ordo-border-color);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.24);
-}
-
-.editor-menu__item {
-  width: 100%;
-  height: 32px;
-  border: none;
-  background: transparent;
-  color: var(--ordo-text-primary);
-  border-radius: 8px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 12px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.editor-menu__item:hover:not(:disabled) {
-  background: var(--ordo-hover-bg);
-}
-
-.editor-menu__item:disabled,
-.editor-menu__item.is-disabled {
-  color: var(--ordo-text-tertiary);
-  cursor: not-allowed;
-}
-
-.editor-menu__shortcut {
-  color: var(--ordo-text-tertiary);
-  font-size: 11px;
-}
-
-/* ── Tabs ── */
-.editor-tabs {
-  height: 36px;
-  display: flex;
-  align-items: stretch;
-  background: var(--ordo-bg-panel);
-  border-bottom: 1px solid var(--ordo-border-color);
-  flex-shrink: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.editor-tab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px;
-  font-size: 12px;
-  color: var(--ordo-text-secondary);
-  cursor: pointer;
-  border-right: 1px solid var(--ordo-border-color);
-  white-space: nowrap;
-  min-width: 0;
-  max-width: 180px;
-  position: relative;
-}
-
-.editor-tab:hover {
-  background: var(--ordo-hover-bg);
-  color: var(--ordo-text-primary);
-}
-
-.editor-tab.is-active {
-  background: var(--ordo-bg-app);
-  color: var(--ordo-text-primary);
-}
-
-.editor-tab.is-active::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: var(--ordo-accent);
-}
-
-.tab-icon {
-  flex-shrink: 0;
-  opacity: 0.6;
-}
-
-.tab-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
 }
 
 .tab-dot {
@@ -4008,184 +3673,6 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.tab-close {
-  width: 18px;
-  height: 18px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  color: var(--ordo-text-tertiary);
-  border-radius: 3px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  opacity: 0;
-}
-
-.editor-tab:hover .tab-close,
-.editor-tab.is-active .tab-close {
-  opacity: 1;
-}
-
-.tab-close:hover {
-  background: var(--ordo-hover-bg);
-  color: var(--ordo-text-primary);
-}
-
-.editor-tabs__spacer {
-  flex: 1;
-}
-
-.editor-tabs__actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 8px;
-  flex-shrink: 0;
-}
-
-.toolbar-version {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.toolbar-version--menubar {
-  max-width: min(48vw, 520px);
-  flex: 0 1 auto;
-}
-
-.toolbar-version label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ordo-text-tertiary);
-  white-space: nowrap;
-}
-
-.toolbar-version__input {
-  width: 96px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--ordo-border-color);
-  background: var(--ordo-bg-app);
-  color: var(--ordo-text-primary);
-  outline: none;
-}
-
-.toolbar-version--menubar .toolbar-version__input {
-  width: 84px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 7px;
-}
-
-.toolbar-version__input:focus {
-  border-color: var(--ordo-accent);
-}
-
-.toolbar-version__warning {
-  max-width: 240px;
-  font-size: 12px;
-  color: var(--ordo-warning);
-  line-height: 1.2;
-}
-
-.toolbar-version--menubar .toolbar-version__warning {
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-}
-
-.mode-switch {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  background: var(--ordo-bg-app);
-  border: 1px solid var(--ordo-border-color);
-  border-radius: 4px;
-  padding: 2px;
-}
-
-.mode-btn {
-  width: 24px;
-  height: 24px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  color: var(--ordo-text-secondary);
-  border-radius: 3px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition:
-    background 0.1s,
-    color 0.1s;
-}
-
-.mode-btn:hover {
-  background: var(--ordo-hover-bg);
-  color: var(--ordo-text-primary);
-}
-
-.mode-btn.is-active {
-  background: var(--ordo-accent);
-  color: #fff;
-}
-
-.tab-divider {
-  width: 1px;
-  height: 18px;
-  background: var(--ordo-border-color);
-  margin: 0 4px;
-}
-
-.toolbar-btn {
-  width: 28px;
-  height: 28px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  color: var(--ordo-text-secondary);
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition:
-    background 0.1s,
-    color 0.1s;
-}
-
-.toolbar-btn:hover {
-  background: var(--ordo-hover-bg);
-  color: var(--ordo-text-primary);
-}
-
-.toolbar-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-.toolbar-btn:disabled:hover {
-  background: transparent;
-  color: var(--ordo-text-secondary);
-}
-
-.toolbar-btn.is-active {
-  color: var(--ordo-accent);
-}
-
-.toolbar-btn--save:hover {
-  color: var(--ordo-accent);
-}
-
-/* ── Body ── */
 .editor-body {
   flex: 1;
   display: flex;
@@ -4213,244 +3700,9 @@ onUnmounted(() => {
   min-height: 0;
 }
 
-.sub-rule-advisor {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--ordo-border-light);
-  background: linear-gradient(90deg, rgba(0, 102, 184, 0.06), rgba(0, 102, 184, 0) 42%),
-    var(--ordo-bg-panel);
-}
-
-.sub-rule-advisor__primary,
-.sub-rule-advisor__chip {
-  border: 1px solid var(--ordo-border-color);
-  background: var(--ordo-bg-item);
-  color: var(--ordo-text-primary);
-  cursor: pointer;
-  transition:
-    border-color 0.12s ease,
-    background 0.12s ease,
-    box-shadow 0.12s ease;
-}
-
-.sub-rule-advisor__primary:hover,
-.sub-rule-advisor__chip:hover {
-  border-color: rgba(0, 102, 184, 0.42);
-  background: var(--ordo-bg-selected);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-}
-
-.sub-rule-advisor__primary.is-pending,
-.sub-rule-advisor__chip.is-pending {
-  border-color: var(--ordo-accent);
-  background: var(--ordo-accent-bg);
-}
-
-.sub-rule-advisor__primary {
-  min-width: 0;
-  max-width: 660px;
-  height: 38px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 8px 0 10px;
-  text-align: left;
-}
-
-.sub-rule-advisor__mark {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  color: var(--ordo-accent);
-  background: var(--ordo-accent-bg);
-}
-
-.sub-rule-advisor__copy {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 8px;
-  flex: 1;
-}
-
-.sub-rule-advisor__eyebrow {
-  color: var(--ordo-accent);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  white-space: nowrap;
-}
-
-.sub-rule-advisor__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.sub-rule-advisor__meta {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ordo-text-tertiary);
-  font-size: 11px;
-}
-
-.sub-rule-advisor__cta {
-  height: 24px;
-  border-radius: 7px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  background: var(--ordo-accent);
-  color: var(--ordo-text-inverse);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.sub-rule-advisor__alternates {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sub-rule-advisor__chip {
-  max-width: 190px;
-  height: 30px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  color: var(--ordo-text-secondary);
-}
-
-.sub-rule-advisor__chip span,
-.sub-rule-advisor__chip small {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sub-rule-advisor__chip span {
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.sub-rule-advisor__chip small {
-  color: var(--ordo-text-tertiary);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-@media (max-width: 1100px) {
-  .sub-rule-advisor__alternates {
-    display: none;
-  }
-}
-
-@media (max-width: 760px) {
-  .sub-rule-advisor__copy {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1px;
-  }
-
-  .sub-rule-advisor__meta {
-    display: none;
-  }
-}
-
 .knowledge-dock {
   position: relative;
   flex: 0 0 auto;
-}
-
-.knowledge-dock__trigger {
-  height: 24px;
-  max-width: 320px;
-  border: 1px solid rgba(34, 134, 87, 0.22);
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px 0 6px;
-  color: var(--ordo-text-secondary);
-  background: linear-gradient(90deg, rgba(34, 134, 87, 0.1), rgba(34, 134, 87, 0.03));
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 750;
-  white-space: nowrap;
-}
-
-.knowledge-dock__trigger:hover,
-.knowledge-dock.is-open .knowledge-dock__trigger {
-  border-color: rgba(0, 102, 184, 0.34);
-  color: var(--ordo-text-primary);
-  background: var(--ordo-bg-selected);
-}
-
-.knowledge-dock.has-missing .knowledge-dock__trigger {
-  border-color: rgba(185, 112, 0, 0.26);
-  background: linear-gradient(90deg, rgba(185, 112, 0, 0.13), rgba(185, 112, 0, 0.04));
-}
-
-.knowledge-dock__mark {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #228657;
-  background: rgba(34, 134, 87, 0.12);
-}
-
-.knowledge-dock.has-missing .knowledge-dock__mark {
-  color: #b97000;
-  background: rgba(185, 112, 0, 0.14);
-}
-
-.knowledge-dock__label,
-.knowledge-dock__stat,
-.knowledge-dock__contract {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.knowledge-dock__label {
-  color: var(--ordo-text-primary);
-  font-weight: 850;
-}
-
-.knowledge-dock__stat,
-.knowledge-dock__contract {
-  color: var(--ordo-text-tertiary);
-  font-weight: 700;
-}
-
-.knowledge-dock__contract.is-warn,
-.knowledge-dock__panel-stats .is-warn {
-  color: #b97000;
-}
-
-.knowledge-dock__chevron {
-  color: var(--ordo-text-tertiary);
 }
 
 .knowledge-dock__panel {
@@ -4460,9 +3712,9 @@ onUnmounted(() => {
   width: 360px;
   padding: 12px;
   border: 1px solid var(--ordo-border-color);
-  border-radius: 14px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-panel);
-  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.2);
+  box-shadow: var(--ordo-shadow-lg);
   z-index: 90;
 }
 
@@ -4475,18 +3727,18 @@ onUnmounted(() => {
 .knowledge-dock__panel-mark {
   width: 30px;
   height: 30px;
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #228657;
-  background: rgba(34, 134, 87, 0.12);
+  color: var(--ordo-success);
+  background: var(--ordo-success-bg);
   flex: 0 0 auto;
 }
 
 .knowledge-dock.has-missing .knowledge-dock__panel-mark {
-  color: #b97000;
-  background: rgba(185, 112, 0, 0.14);
+  color: var(--ordo-warning);
+  background: var(--ordo-warning-bg);
 }
 
 .knowledge-dock__panel-copy {
@@ -4536,7 +3788,7 @@ onUnmounted(() => {
 .knowledge-dock__btn {
   height: 28px;
   border: 1px solid var(--ordo-border-color);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-md);
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -4545,13 +3797,13 @@ onUnmounted(() => {
   background: var(--ordo-bg-item);
   cursor: pointer;
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 500;
 }
 
 .knowledge-dock__btn:hover {
-  border-color: rgba(0, 102, 184, 0.42);
+  border-color: var(--ordo-control-border);
   color: var(--ordo-text-primary);
-  background: var(--ordo-bg-selected);
+  background: var(--ordo-bg-item-hover);
 }
 
 .knowledge-dock__btn:disabled {
@@ -4560,7 +3812,7 @@ onUnmounted(() => {
 }
 
 .knowledge-dock__btn--primary {
-  border-color: rgba(0, 102, 184, 0.18);
+  border-color: var(--ordo-accent);
   color: var(--ordo-text-inverse);
   background: var(--ordo-accent);
 }
@@ -4568,26 +3820,6 @@ onUnmounted(() => {
 .knowledge-dock__btn--primary:hover {
   color: var(--ordo-text-inverse);
   background: var(--ordo-accent-hover);
-}
-
-@media (max-width: 1280px) {
-  .knowledge-dock__contract {
-    display: none;
-  }
-
-  .toolbar-version--menubar .toolbar-version__warning {
-    display: none;
-  }
-}
-
-@media (max-width: 1040px) {
-  .knowledge-dock__stat {
-    display: none;
-  }
-
-  .toolbar-version__tag--published {
-    display: none;
-  }
 }
 
 .sub-rule-focus-strip {
@@ -4598,8 +3830,7 @@ onUnmounted(() => {
   gap: 16px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--ordo-border-color);
-  background: linear-gradient(90deg, rgba(91, 112, 138, 0.16), rgba(91, 112, 138, 0.04)),
-    var(--ordo-bg-panel);
+  background: var(--ordo-bg-toolbar);
 }
 
 .sub-rule-focus-strip__main {
@@ -4652,23 +3883,6 @@ onUnmounted(() => {
   line-height: 1.6;
 }
 
-.execution-panel-wrap {
-  flex-shrink: 0;
-  border-top: 1px solid var(--ordo-border-color);
-  overflow: hidden;
-}
-
-.execution-panel-loading {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  background: var(--ordo-bg-canvas);
-  color: var(--ordo-text-secondary);
-  font-size: 13px;
-}
-
 .history-panel-wrap {
   position: absolute;
   right: 20px;
@@ -4700,5 +3914,480 @@ onUnmounted(() => {
   font-size: 14px;
   color: var(--ordo-text-secondary);
   margin: 0;
+}
+
+/* ── Workbench bar ── */
+.bench {
+  min-height: 40px;
+  flex-shrink: 0;
+  padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--ordo-border-color);
+  background: var(--ordo-bg-panel);
+  font-size: 13px;
+}
+
+.bench button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.bench :is(button, input):focus-visible {
+  outline: 2px solid var(--ordo-accent);
+  outline-offset: 1px;
+}
+
+.bench__name {
+  margin: 0;
+  min-width: 0;
+  max-width: 260px;
+  font-family: var(--ordo-font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bench__version {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ordo-text-secondary);
+  white-space: nowrap;
+}
+
+.bench__version label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.toolbar-version__input {
+  width: 58px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ordo-radius-md);
+  background: var(--ordo-gray-100);
+  color: var(--ordo-text-primary);
+  font: 13px var(--ordo-font-mono);
+}
+
+.toolbar-version__input:hover {
+  border-color: var(--ordo-border-color);
+}
+
+.bench__online code {
+  font-family: var(--ordo-font-mono);
+}
+
+.bench__state.is-dirty {
+  color: var(--ordo-warning);
+  font-weight: 600;
+}
+
+.bench__state.is-layout {
+  color: var(--ordo-accent);
+}
+
+.bench__modes {
+  margin: 0 auto;
+  display: flex;
+  padding: 2px;
+  border-radius: var(--ordo-radius-md);
+  background: var(--ordo-bg-tertiary);
+}
+
+.mode-btn {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--ordo-text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.mode-btn[aria-pressed='true'] {
+  background: var(--ordo-bg-panel);
+  color: var(--ordo-text-primary);
+  font-weight: 600;
+  box-shadow: var(--ordo-shadow-sm);
+}
+
+.bench__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bench__icon,
+.knowledge-dock__trigger {
+  height: 30px;
+  min-width: 30px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-radius: var(--ordo-radius-md);
+  background: none;
+  color: var(--ordo-text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.bench__btn {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--ordo-border-color);
+  border-radius: var(--ordo-radius-md);
+  background: var(--ordo-bg-panel);
+  color: var(--ordo-text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+:is(.bench__icon, .bench__btn, .knowledge-dock__trigger):hover {
+  background: var(--ordo-hover-bg);
+}
+
+:is(.bench__icon, .bench__btn)[aria-pressed='true'] {
+  color: var(--ordo-text-primary);
+  background: var(--ordo-bg-pressed);
+}
+
+.bench__icon:disabled,
+.bench__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bench__btn.is-due {
+  border-color: var(--ordo-accent);
+  color: var(--ordo-accent);
+}
+
+.bench__btn.is-primary {
+  border-color: var(--ordo-accent);
+  background: var(--ordo-accent);
+  color: var(--ordo-text-inverse);
+}
+
+.bench__btn.is-primary:hover {
+  background: var(--ordo-accent-hover);
+}
+
+.knowledge-dock__mark,
+.knowledge-dock__chevron {
+  display: none;
+}
+
+.knowledge-dock__stat {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--ordo-radius-xl);
+  background: var(--ordo-gray-200);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* ── Tabs: only with several rules open ── */
+.editor-tabs {
+  height: 32px;
+  flex-shrink: 0;
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--ordo-border-color);
+  background: var(--ordo-gray-100);
+}
+
+.editor-tab {
+  padding: 0 6px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-right: 1px solid var(--ordo-border-color);
+  color: var(--ordo-text-secondary);
+  font: 12px var(--ordo-font-mono);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.editor-tab.is-active {
+  background: var(--ordo-bg-panel);
+  color: var(--ordo-text-primary);
+}
+
+.tab-close {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--ordo-text-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.tab-close:hover {
+  background: var(--ordo-hover-bg);
+  color: var(--ordo-text-primary);
+}
+
+:is(.editor-tab:hover, .editor-tab.is-active) .tab-close,
+.tab-close:focus-visible {
+  opacity: 1;
+}
+
+.ruleset-sidebar__header {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--ordo-border-light);
+}
+
+.ruleset-sidebar__header input {
+  width: 100%;
+  height: 29px;
+  padding: 0 8px;
+  border: 1px solid var(--ordo-border-color);
+  border-radius: var(--ordo-radius-md);
+  background: var(--ordo-bg-input);
+  color: var(--ordo-text-primary);
+  font: 13px var(--ordo-font-sans);
+}
+
+.ruleset-sidebar__header input:focus-visible,
+.ruleset-item:focus-visible {
+  outline: 2px solid var(--ordo-accent);
+  outline-offset: -2px;
+}
+
+.editor-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.editor-stage > .editor-canvas {
+  min-width: 0;
+}
+
+/* The canvas toolbar shares the workbench's control size and scrolls instead of wrapping. */
+.editor-canvas :deep(.flow-toolbar) {
+  min-height: 40px;
+  padding: 5px 12px;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+  background: var(--ordo-bg-toolbar);
+}
+
+.editor-canvas :deep(.flow-toolbar .toolbar-group) {
+  flex-shrink: 0;
+}
+
+.editor-canvas :deep(.flow-toolbar :is(.toolbar-btn, .toolbar-select)) {
+  height: 28px;
+  padding-block: 0;
+  border-color: transparent;
+  background: none;
+}
+
+.editor-canvas :deep(.flow-toolbar .toolbar-btn:not(:disabled):hover) {
+  background: var(--ordo-hover-bg);
+}
+
+.editor-canvas :deep(.flow-toolbar .toolbar-btn.active) {
+  background: var(--ordo-bg-pressed);
+  color: var(--ordo-text-primary);
+}
+
+.editor-canvas :deep(.flow-toolbar .toolbar-label) {
+  display: none;
+}
+
+/* Steps off the path are grey instead of see-through, so their text stays readable. */
+.editor-canvas :deep(.vue-flow__node:is(.execution-dimmed, .path-dimmed)) {
+  opacity: 1;
+  filter: grayscale(1);
+}
+
+.editor-canvas :deep(:is(.execution-dimmed, .path-dimmed) .flow-node) {
+  border-color: var(--ordo-gray-300) !important;
+}
+
+.editor-canvas :deep(.path-dimmed :is(.edge-label-bg, .edge-label-text)) {
+  opacity: 1;
+}
+
+.editor-canvas :deep(.group-header :is(.group-label, .step-badge)) {
+  background: none;
+  color: var(--ordo-text-primary);
+}
+
+.editor-canvas :deep(.branch-label:not(.default-label)) {
+  font-family: var(--ordo-font-mono);
+}
+
+/* In a narrow panel the field gets its own line, or its button hides the value. */
+.editor-canvas :deep(.ordo-condition-builder) {
+  container-type: inline-size;
+}
+
+@container (max-width: 420px) {
+  .editor-canvas :deep(.ordo-condition-builder__row) {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+
+  .editor-canvas :deep(.ordo-condition-builder__operator) {
+    width: 100%;
+    padding: 0 4px;
+  }
+
+  .editor-canvas :deep(.ordo-condition-builder__input-left) {
+    grid-column: 1 / -1;
+  }
+}
+
+.editor-canvas :deep(:is(.start-badge, .node-badge.start)) {
+  color: var(--ordo-text-inverse);
+}
+
+.editor-canvas :deep(.vue-flow__minimap svg) {
+  background: var(--ordo-bg-panel);
+}
+
+.editor-canvas :deep(.vue-flow__minimap-mask) {
+  fill: var(--ordo-hover-bg);
+}
+
+.editor-canvas :deep(.vue-flow__minimap-node) {
+  fill: var(--ordo-gray-400);
+}
+
+.editor-canvas :deep(.vue-flow__controls-button svg) {
+  fill: var(--ordo-text-primary);
+}
+
+/* The table sits on the grey canvas, so its rows need their own surface. */
+.editor-canvas :deep(.ordo-table-toolbar) {
+  background: var(--ordo-bg-toolbar);
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+
+.editor-canvas :deep(.ordo-decision-table__scroll) {
+  margin: 0 12px;
+  background: var(--ordo-bg-panel);
+}
+
+/* The one primary button on this screen is the release. */
+.editor-canvas :deep(.ordo-table-toolbar__btn--primary) {
+  border-color: var(--ordo-border-color);
+  background: var(--ordo-bg-panel);
+  color: var(--ordo-text-primary);
+}
+
+@media (max-width: 1080px) {
+  .editor-shell {
+    position: relative;
+  }
+
+  .ruleset-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(260px, 80%);
+    z-index: 40;
+    box-shadow: var(--ordo-shadow-lg);
+  }
+
+  .ruleset-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 39;
+    background: rgba(0, 0, 0, 0.3);
+  }
+
+  .bench {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+
+  .bench__version {
+    margin-right: auto;
+  }
+
+  .bench__modes {
+    order: 3;
+    margin: 0 auto 0 0;
+  }
+
+  .bench__actions {
+    order: 4;
+  }
+}
+
+@media (max-width: 720px) {
+  .bench {
+    padding: 6px 8px;
+  }
+
+  .bench__name {
+    flex: 1;
+  }
+
+  .bench__version {
+    order: 1;
+    width: 100%;
+    margin: 0;
+  }
+
+  .bench__state {
+    margin-left: auto;
+  }
+
+  .bench__modes {
+    order: 2;
+    width: 100%;
+  }
+
+  .mode-btn {
+    flex: 1;
+    height: 32px;
+  }
+
+  .bench__actions {
+    width: 100%;
+  }
+
+  .bench__actions .bench__btn {
+    flex: 1;
+    height: 36px;
+    padding: 0 4px;
+  }
+
+  .bench__actions .bench__icon,
+  .knowledge-dock {
+    display: none;
+  }
+
+  .editor-canvas :deep(.vue-flow__minimap) {
+    display: none;
+  }
 }
 </style>

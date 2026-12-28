@@ -99,5 +99,8 @@ it('compares content, not layout', () => {
   const moved = ruleset(1);
   (moved.steps[0] as any).position = { x: 1, y: 2 };
   expect(rulesetContentKey(moved)).toBe(rulesetContentKey(ruleset(1)));
+  const framed = { ...ruleset(1), groups: [{ id: 'g', stepIds: [], size: { width: 9 } }] };
+  const unframed = { ...ruleset(1), groups: [{ id: 'g', stepIds: [] }] };
+  expect(rulesetContentKey(framed as any)).toBe(rulesetContentKey(unframed as any));
   expect(rulesetContentKey(ruleset(2))).not.toBe(rulesetContentKey(ruleset(1)));
 });

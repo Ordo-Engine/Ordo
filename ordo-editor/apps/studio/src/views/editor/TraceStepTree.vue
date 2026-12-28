@@ -157,13 +157,13 @@ function hasDetails(step: TestExecutionTraceStep) {
 
 .trace-tree--nested {
   padding-left: 10px;
-  border-left: 1px solid rgba(148, 163, 184, 0.2);
+  border-left: 1px solid var(--ordo-border-color);
 }
 
 .trace-step {
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  border-radius: 8px;
-  background: rgba(15, 23, 32, 0.36);
+  border: 1px solid var(--ordo-border-color);
+  border-radius: var(--ordo-radius-xl);
+  background: var(--ordo-bg-secondary);
   overflow: hidden;
 }
 
@@ -201,8 +201,8 @@ function hasDetails(step: TestExecutionTraceStep) {
   width: 22px;
   height: 22px;
   border-radius: 999px;
-  background: rgba(99, 102, 241, 0.12);
-  color: #818cf8;
+  background: var(--ordo-accent-bg);
+  color: var(--ordo-accent);
   font-size: 10px;
   font-weight: 800;
   display: inline-flex;
@@ -212,8 +212,8 @@ function hasDetails(step: TestExecutionTraceStep) {
 }
 
 .trace-step__marker.is-sub-rule {
-  background: rgba(74, 138, 89, 0.18);
-  color: #9bd39f;
+  background: var(--ordo-success-bg);
+  color: var(--ordo-success);
 }
 
 .trace-step__main {
@@ -239,7 +239,7 @@ function hasDetails(step: TestExecutionTraceStep) {
 
 .trace-step__id {
   color: var(--ordo-text-tertiary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 10px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -253,7 +253,7 @@ function hasDetails(step: TestExecutionTraceStep) {
   gap: 6px;
   color: var(--ordo-text-tertiary);
   font-size: 10px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   flex-wrap: wrap;
 }
 
@@ -264,19 +264,19 @@ function hasDetails(step: TestExecutionTraceStep) {
 }
 
 .trace-chip--terminal {
-  background: rgba(99, 102, 241, 0.12);
-  color: #818cf8;
+  background: var(--ordo-accent-bg);
+  color: var(--ordo-accent);
 }
 
 .trace-chip--subrule {
-  background: rgba(74, 138, 89, 0.18);
-  color: #9bd39f;
+  background: var(--ordo-success-bg);
+  color: var(--ordo-success);
 }
 
 .trace-step__open {
-  border: 1px solid rgba(126, 191, 132, 0.24);
-  background: rgba(74, 138, 89, 0.12);
-  color: #9bd39f;
+  border: 1px solid color-mix(in srgb, var(--ordo-success) 24%, transparent);
+  background: var(--ordo-success-bg);
+  color: var(--ordo-success);
   border-radius: 999px;
   padding: 4px 8px;
   font-size: 11px;
@@ -285,7 +285,7 @@ function hasDetails(step: TestExecutionTraceStep) {
 }
 
 .trace-step__open:hover {
-  background: rgba(74, 138, 89, 0.2);
+  background: var(--ordo-success-bg);
 }
 
 .trace-step__details {
@@ -314,9 +314,9 @@ function hasDetails(step: TestExecutionTraceStep) {
   margin: 0;
   padding: 6px 8px;
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.14);
+  background: var(--ordo-bg-secondary);
   color: var(--ordo-text-primary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 10px;
   line-height: 1.45;
   white-space: pre-wrap;
@@ -336,18 +336,18 @@ function hasDetails(step: TestExecutionTraceStep) {
   min-width: 0;
   padding: 6px 8px;
   border-radius: 6px;
-  background: rgba(74, 138, 89, 0.1);
+  background: var(--ordo-success-bg);
   color: var(--ordo-text-secondary);
   font-size: 11px;
 }
 
 .trace-output.is-missing {
-  background: rgba(239, 68, 68, 0.1);
-  color: #ef4444;
+  background: var(--ordo-error-bg);
+  color: var(--ordo-error);
 }
 
 .trace-output__map {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-primary);
   flex-shrink: 0;
 }

@@ -9,8 +9,17 @@ import { generateId } from '../utils';
 /** Schema field type alias (mirrors SchemaField['type']) */
 export type SchemaFieldType = SchemaField['type'];
 
-/** Hit policy determines how matching rows are handled */
+/**
+ * Hit policy determines how matching rows are handled. Tables are compiled to
+ * decision steps, which can only express `first`. The others can still arrive in
+ * stored or imported tables.
+ */
 export type HitPolicy = 'first' | 'all' | 'collect';
+
+/** Whether a table with this hit policy can be compiled and run. */
+export function isSupportedHitPolicy(policy: unknown): policy is 'first' {
+  return policy === 'first';
+}
 
 /** Input column definition — maps a schema field to a table column */
 export interface InputColumn {
@@ -112,6 +121,57 @@ export const DecisionTable = {
     };
   },
 };
+
+/** The decision table a ruleset was authored as, or null for any other ruleset. */
+export function decisionTableOf(ruleset: {
+  config?: { metadata?: Record<string, unknown> };
+}): DecisionTable | null {
+  const stored = ruleset.config?.metadata?._table;
+  if (typeof stored !== 'string') return null;
+  try {
+    return JSON.parse(stored);
+  } catch {
+    return null;
+  }
+}
+
+/** The hit policy that keeps this ruleset's decision table from running, if any. */
+export function unsupportedHitPolicy(
+  ruleset: Parameters<typeof decisionTableOf>[0]
+): string | null {
+  const table = decisionTableOf(ruleset);
+  if (!table || isSupportedHitPolicy(table.hitPolicy)) return null;
+  return String(table.hitPolicy);
+}
+
+/** Convert a value to a column type. Returns it unchanged when it has no equivalent. */
+function convertValue<T extends string | number | boolean>(
+  value: T,
+  type: SchemaFieldType
+): T | string | number | boolean {
+  const text = String(value).trim();
+  if (type === 'string') return String(value);
+  if (type === 'number' && typeof value === 'string' && text !== '' && !isNaN(Number(text)))
+    return Number(text);
+  if (type === 'boolean' && /^(true|false)$/i.test(text)) return text.toLowerCase() === 'true';
+  return value;
+}
+
+/** Convert a cell after its column was given another type. */
+export function convertCell(cell: CellValue, type: SchemaFieldType): CellValue {
+  if (cell.type === 'exact') return { ...cell, value: convertValue(cell.value, type) };
+  if (cell.type === 'in' && type !== 'boolean')
+    return { ...cell, values: cell.values.map((v) => convertValue(v, type) as string | number) };
+  return cell;
+}
+
+/** False when the cell compares or produces values of another type than its column. */
+export function cellMatchesType(cell: CellValue, type: SchemaFieldType): boolean {
+  if (type !== 'string' && type !== 'number' && type !== 'boolean') return true;
+  if (cell.type === 'exact') return typeof cell.value === type;
+  if (cell.type === 'in') return cell.values.every((value) => typeof value === type);
+  return cell.type !== 'range' || type === 'number';
+}
 
 /** Convert a CellValue to a human-readable display string. */
 export function cellValueToString(cell: CellValue): string {

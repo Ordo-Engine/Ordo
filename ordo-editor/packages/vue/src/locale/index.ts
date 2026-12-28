@@ -58,6 +58,7 @@ export interface LocaleMessages {
     hitPolicyFirst: string;
     hitPolicyAll: string;
     hitPolicyCollect: string;
+    hitPolicyUnsupported: string;
     importFromSchema: string;
     exportJson: string;
     validate: string;
@@ -76,6 +77,11 @@ export interface LocaleMessages {
     columnField: string;
     columnLabel: string;
     columnType: string;
+    typeString: string;
+    typeNumber: string;
+    typeBoolean: string;
+    typeMismatch: string;
+    listNeedsNumbers: string;
     addColumn: string;
     showAsFlow: string;
     groupInput: string;
@@ -293,6 +299,8 @@ const en: LocaleMessages = {
     hitPolicyFirst: 'First Match',
     hitPolicyAll: 'All Matches',
     hitPolicyCollect: 'Collect',
+    hitPolicyUnsupported:
+      'This table editor only supports First Match. The table uses "{policy}", so it cannot run or be saved until you change it.',
     importFromSchema: 'Import from Schema',
     exportJson: 'Export JSON',
     validate: 'Validate',
@@ -311,6 +319,11 @@ const en: LocaleMessages = {
     columnField: 'Field Path',
     columnLabel: 'Label',
     columnType: 'Type',
+    typeString: 'Text',
+    typeNumber: 'Number',
+    typeBoolean: 'Boolean',
+    typeMismatch: 'This value does not have the type of its column',
+    listNeedsNumbers: 'Use numbers only, separated by commas',
     addColumn: 'Add Column',
     showAsFlow: 'Show as Flow',
     groupInput: 'Conditions',
@@ -529,6 +542,8 @@ const zhCN: LocaleMessages = {
     hitPolicyFirst: '首次匹配',
     hitPolicyAll: '全部匹配',
     hitPolicyCollect: '收集',
+    hitPolicyUnsupported:
+      '这个表格编辑器只支持“首次匹配”。这张表用的是“{policy}”，改掉之前不能运行，也不能保存。',
     importFromSchema: '从 Schema 导入',
     exportJson: '导出 JSON',
     validate: '验证',
@@ -547,6 +562,11 @@ const zhCN: LocaleMessages = {
     columnField: '字段路径',
     columnLabel: '标签',
     columnType: '类型',
+    typeString: '文字',
+    typeNumber: '数字',
+    typeBoolean: '布尔',
+    typeMismatch: '这个值的类型和所在列不一致',
+    listNeedsNumbers: '只能填数字，用逗号隔开',
     addColumn: '添加列',
     showAsFlow: '显示为流程图',
     groupInput: '条件',
@@ -764,6 +784,8 @@ const zhTW: LocaleMessages = {
     hitPolicyFirst: '首次匹配',
     hitPolicyAll: '全部匹配',
     hitPolicyCollect: '收集',
+    hitPolicyUnsupported:
+      '這個表格編輯器只支援「首次匹配」。這張表用的是「{policy}」，改掉之前不能執行，也不能儲存。',
     importFromSchema: '從 Schema 匯入',
     exportJson: '匯出 JSON',
     validate: '驗證',
@@ -782,6 +804,11 @@ const zhTW: LocaleMessages = {
     columnField: '欄位路徑',
     columnLabel: '標籤',
     columnType: '類型',
+    typeString: '文字',
+    typeNumber: '數字',
+    typeBoolean: '布林',
+    typeMismatch: '這個值的類型和所在欄不一致',
+    listNeedsNumbers: '只能填數字，用逗號隔開',
     addColumn: '新增欄',
     showAsFlow: '顯示為流程圖',
     groupInput: '條件',
@@ -980,5 +1007,11 @@ export function useI18n() {
     return current;
   };
 
-  return { locale, t };
+  const hitPolicyLabel = (policy: string): string => {
+    const key = `table.hitPolicy${policy.charAt(0).toUpperCase()}${policy.slice(1)}`;
+    const label = t(key);
+    return label === key ? policy : label;
+  };
+
+  return { locale, t, hitPolicyLabel };
 }

@@ -693,7 +693,7 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
                   </div>
                 </div>
                 <button class="trace-flow-btn" @click="showResultInFlow(probeResult)">
-                  <t-icon name="flowchart" size="12px" />
+                  <t-icon name="tree-round-dot-vertical" size="12px" />
                   {{ t('test.trace.showInFlow') }}
                 </button>
               </div>
@@ -868,7 +868,7 @@ function failureKindLabel(message: string, detail?: TestFailureDetail | null) {
                         </div>
                       </div>
                       <button class="trace-flow-btn" @click="showResultInFlow(resultFor(tc.id)!)">
-                        <t-icon name="flowchart" size="12px" />
+                        <t-icon name="tree-round-dot-vertical" size="12px" />
                         {{ t('test.trace.showInFlow') }}
                       </button>
                     </div>

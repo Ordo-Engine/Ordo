@@ -7,7 +7,7 @@
     "i18n:template.tag.decision",
     "i18n:template.tag.intermediate"
   ],
-  "icon": "landmark",
+  "icon": "institution",
   "difficulty": "intermediate",
   "features": [
     "i18n:template.loan-approval.feature.multi-step",

@@ -7,7 +7,7 @@
     "i18n:template.tag.decision",
     "i18n:template.tag.beginner"
   ],
-  "icon": "shopping-cart",
+  "icon": "cart",
   "difficulty": "beginner",
   "features": [
     "i18n:template.ecommerce-coupon.feature.multi-tier",

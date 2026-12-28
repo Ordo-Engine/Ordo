@@ -1,333 +1,105 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { useRouter, useRoute } from 'vue-router';
+import { onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import { UnreachableError } from '@/api/connection';
+import { FormField, RetryNotice } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth';
 import { useSystemStore } from '@/stores/system';
-import { MessagePlugin } from 'tdesign-vue-next';
-import platformLogo from '@/assets/platform-logo.png';
+import { readRedirect } from '@/utils/return-to';
+import AuthLayout from './AuthLayout.vue';
+import { useEnterStudio } from './enter-studio';
 
-const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
-const systemStore = useSystemStore();
+const system = useSystemStore();
+const enter = useEnterStudio();
 const { t } = useI18n();
 
 const email = ref('');
 const password = ref('');
-const loading = ref(false);
+const submitting = ref(false);
+const refused = ref(0);
+const entering = ref(false);
+const errors = reactive({ email: '', password: '', form: '' });
+const emailField = ref<InstanceType<typeof FormField> | null>(null);
+const passwordField = ref<InstanceType<typeof FormField> | null>(null);
 
 onMounted(() => {
-  systemStore.fetchConfig();
+  emailField.value?.focus();
+  void system.fetchConfig();
 });
 
-async function handleLogin() {
-  if (!email.value || !password.value) return;
-  loading.value = true;
+async function submit() {
+  if (submitting.value) return;
+  errors.email = email.value.trim() ? '' : 'auth.emailRequired';
+  errors.password = password.value ? '' : 'auth.passwordRequired';
+  errors.form = '';
+  if (errors.email) return emailField.value?.focus();
+  if (errors.password) return passwordField.value?.focus();
+
+  submitting.value = true;
   try {
-    await auth.login(email.value, password.value);
-    const redirect = (route.query.redirect as string) || '/';
-    router.push(redirect);
-  } catch (e: any) {
-    MessagePlugin.error(e.message || t('auth.loginFailed'));
+    await auth.login(email.value.trim(), password.value);
+    entering.value = true;
+    await enter(readRedirect(route.query));
+  } catch (error: any) {
+    if (error instanceof UnreachableError) {
+      system.failed = true;
+    } else if (error.code === 'auth.invalid_credentials') {
+      errors.password = 'auth.invalidCredentials';
+      refused.value++;
+      passwordField.value?.focus();
+    } else {
+      errors.form = error.message || t('auth.loginFailed');
+    }
   } finally {
-    loading.value = false;
+    submitting.value = false;
+    entering.value = false;
   }
 }
 </script>
 
 <template>
-  <div class="auth-page">
-    <!-- Left brand area -->
-    <div class="brand-area">
-      <div class="brand-logo">
-        <img :src="platformLogo" alt="Ordo" class="brand-logo-img" />
-        <span class="brand-name">Ordo</span>
-      </div>
+  <AuthLayout :title="t('auth.loginTitle')" :refused="refused" :happy="entering">
+    <RetryNotice v-if="system.failed" :retrying="system.loading" @retry="system.fetchConfig" />
 
-      <div class="brand-copy">
-        <h1 class="brand-headline">{{ t('auth.subtitle') }}</h1>
-        <p class="brand-tagline">{{ t('auth.tagline') }}</p>
-      </div>
+    <form novalidate @submit.prevent="submit">
+      <FormField
+        ref="emailField"
+        v-model="email"
+        name="email"
+        type="email"
+        autocomplete="username"
+        :label="t('auth.emailLabel')"
+        :error="errors.email && t(errors.email)"
+        @update:model-value="errors.email = ''"
+      />
+      <FormField
+        ref="passwordField"
+        v-model="password"
+        name="password"
+        type="password"
+        autocomplete="current-password"
+        :label="t('auth.passwordLabel')"
+        :error="errors.password && t(errors.password)"
+        @update:model-value="errors.password = ''"
+      />
+      <p v-if="errors.form" class="auth-error" role="alert">{{ errors.form }}</p>
+      <t-button type="submit" theme="primary" size="large" block :loading="submitting">
+        {{ t('auth.loginBtn') }}
+      </t-button>
+    </form>
 
-      <ul class="brand-features">
-        <li>
-          <svg class="feat-check" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="8" fill="var(--ordo-success-bg)" />
-            <path
-              d="M4.5 8l2.5 2.5 4.5-4.5"
-              stroke="var(--ordo-success)"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-          {{ t('auth.feature1') }}
-        </li>
-        <li>
-          <svg class="feat-check" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="8" fill="var(--ordo-success-bg)" />
-            <path
-              d="M4.5 8l2.5 2.5 4.5-4.5"
-              stroke="var(--ordo-success)"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-          {{ t('auth.feature2') }}
-        </li>
-        <li>
-          <svg class="feat-check" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="8" fill="var(--ordo-success-bg)" />
-            <path
-              d="M4.5 8l2.5 2.5 4.5-4.5"
-              stroke="var(--ordo-success)"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-          {{ t('auth.feature3') }}
-        </li>
-      </ul>
-    </div>
-
-    <!-- Right: floating form card -->
-    <div class="form-card">
-      <div class="form-header">
-        <h2 class="form-title">{{ t('auth.loginBtn') }}</h2>
-      </div>
-
-      <div class="form-fields">
-        <div class="field">
-          <label class="field-label">{{ t('auth.emailLabel') }}</label>
-          <t-input
-            v-model="email"
-            placeholder="you@company.com"
-            type="email"
-            autocomplete="email"
-            size="large"
-            clearable
-          />
-        </div>
-
-        <div class="field">
-          <label class="field-label">{{ t('auth.passwordLabel') }}</label>
-          <t-input
-            v-model="password"
-            :placeholder="t('auth.passwordPlaceholder')"
-            type="password"
-            autocomplete="current-password"
-            size="large"
-            @keyup.enter="handleLogin"
-          />
-        </div>
-
-        <t-button
-          theme="primary"
-          block
-          size="large"
-          :loading="loading"
-          class="submit-btn"
-          @click="handleLogin"
-        >
-          {{ t('auth.loginBtn') }}
-        </t-button>
-      </div>
-
-      <div v-if="systemStore.allowRegistration" class="form-footer">
+    <template v-if="system.config || !system.failed" #footer>
+      <template v-if="system.allowRegistration">
         {{ t('auth.noAccount') }}
-        <router-link to="/register" class="form-link">{{ t('auth.registerLink') }}</router-link>
-      </div>
-    </div>
-  </div>
+        <router-link :to="{ name: 'register', query: route.query }">{{
+          t('auth.createAccount')
+        }}</router-link>
+      </template>
+      <template v-else-if="system.config">{{ t('auth.registrationClosedLine') }}</template>
+      <span v-else class="auth-pending" role="status">{{ t('auth.checkingRegistration') }}</span>
+    </template>
+  </AuthLayout>
 </template>
-
-<style scoped>
-.auth-page {
-  min-height: 100vh;
-  background: var(--ordo-sidebar-bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 48px 64px;
-  gap: 80px;
-}
-
-/* ── Left brand area ──────────────────────────────────────────────────────── */
-.brand-area {
-  flex: 1;
-  max-width: 460px;
-  display: flex;
-  flex-direction: column;
-  gap: 36px;
-}
-
-.brand-logo {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.brand-logo-img {
-  width: 32px;
-  height: 32px;
-  object-fit: contain;
-}
-
-.brand-name {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--ordo-text-primary);
-  letter-spacing: -0.3px;
-}
-
-.brand-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.brand-headline {
-  font-size: 32px;
-  font-weight: 700;
-  color: var(--ordo-text-primary);
-  line-height: 1.2;
-  margin: 0;
-}
-
-.brand-tagline {
-  font-size: 15px;
-  color: var(--ordo-text-secondary);
-  line-height: 1.7;
-  margin: 0;
-}
-
-.brand-features {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.brand-features li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  color: var(--ordo-text-primary);
-  line-height: 1.5;
-}
-
-.feat-check {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-}
-
-/* ── Right form card ──────────────────────────────────────────────────────── */
-.form-card {
-  width: 400px;
-  flex-shrink: 0;
-  background: var(--ordo-bg-panel);
-  border-radius: var(--ordo-radius-xl);
-  border: 1px solid var(--ordo-topbar-border);
-  padding: 40px;
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-}
-
-.form-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.form-title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--ordo-text-primary);
-  margin: 0;
-}
-
-.form-sub {
-  font-size: 13px;
-  color: var(--ordo-text-secondary);
-  margin: 0;
-}
-
-.form-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ordo-text-primary);
-}
-
-.submit-btn {
-  margin-top: 6px;
-}
-
-.form-footer {
-  text-align: center;
-  font-size: 13px;
-  color: var(--ordo-text-secondary);
-  padding-top: 4px;
-  border-top: 1px solid var(--ordo-border-light);
-}
-
-.form-link {
-  color: var(--ordo-accent);
-  text-decoration: none;
-  font-weight: 500;
-  margin-left: 4px;
-}
-
-.form-link:hover {
-  text-decoration: underline;
-}
-
-/* ── Responsive ─────────────────────────────────────────────────────────── */
-@media (max-width: 860px) {
-  .auth-page {
-    flex-direction: column;
-    padding: 40px 24px;
-    gap: 40px;
-    justify-content: flex-start;
-    padding-top: 60px;
-  }
-
-  .brand-area {
-    max-width: 100%;
-    gap: 16px;
-  }
-
-  .brand-headline {
-    font-size: 24px;
-  }
-
-  .brand-features {
-    display: none;
-  }
-
-  .form-card {
-    width: 100%;
-    max-width: 420px;
-    padding: 32px 28px;
-  }
-}
-</style>

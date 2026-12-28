@@ -382,7 +382,7 @@ async function confirmDelete() {
 
 .settings-card {
   background: var(--ordo-bg-panel);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
 }
 
 .card-header {
@@ -435,7 +435,7 @@ async function confirmDelete() {
 .engine-id {
   font-size: 12px;
   color: var(--ordo-text-tertiary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
 }
 
 .server-detail {
@@ -457,7 +457,7 @@ async function confirmDelete() {
 }
 
 .server-url {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 12px;
 }
 
@@ -470,7 +470,7 @@ async function confirmDelete() {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-secondary);
 }
 
@@ -480,15 +480,15 @@ async function confirmDelete() {
   word-break: break-word;
   font-size: 12px;
   color: var(--ordo-text-secondary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
 }
 
 .danger-card {
-  border: 1px solid rgba(245, 63, 63, 0.3) !important;
+  border: 1px solid color-mix(in srgb, var(--ordo-error) 30%, transparent) !important;
 }
 
 .danger-title {
-  color: #f53f3f;
+  color: var(--ordo-error);
 }
 
 .danger-row {

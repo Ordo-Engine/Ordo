@@ -240,7 +240,7 @@ async function checkHealth() {
 
 .card {
   background: var(--ordo-bg-panel);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
 }
 
 .card-hd {
@@ -279,7 +279,7 @@ async function checkHealth() {
 
 .server-url {
   font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-secondary);
   word-break: break-all;
 }
@@ -331,7 +331,7 @@ async function checkHealth() {
   border-radius: 6px;
   background: var(--ordo-bg-secondary);
   font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   color: var(--ordo-text-secondary);
   white-space: pre-wrap;
   word-break: break-word;

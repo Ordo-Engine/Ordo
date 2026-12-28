@@ -813,7 +813,7 @@ onUnmounted(() => {
 }
 
 .mode-chip {
-  background: rgba(36, 104, 242, 0.08);
+  background: var(--ordo-accent-bg);
   color: var(--ordo-accent);
 }
 
@@ -847,6 +847,7 @@ onUnmounted(() => {
 }
 
 .test-pane--diagnostics {
+  background: var(--ordo-bg-panel);
   border-right: none;
 }
 
@@ -901,7 +902,7 @@ onUnmounted(() => {
 }
 
 .ruleset-row.is-active {
-  border-color: rgba(36, 104, 242, 0.16);
+  border-color: color-mix(in srgb, var(--ordo-accent) 20%, transparent);
 }
 
 .ruleset-row__main {
@@ -920,7 +921,7 @@ onUnmounted(() => {
 .ruleset-row__version {
   font-size: 11px;
   color: var(--ordo-text-tertiary);
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
 }
 
 .ruleset-row__badge {
@@ -932,18 +933,18 @@ onUnmounted(() => {
 }
 
 .badge--idle {
-  color: var(--ordo-text-tertiary);
+  color: var(--ordo-text-secondary);
   background: var(--ordo-hover-bg);
 }
 
 .badge--pass {
-  color: #117a44;
-  background: rgba(17, 122, 68, 0.12);
+  color: var(--ordo-success);
+  background: var(--ordo-success-bg);
 }
 
 .badge--fail {
-  color: #b83a2d;
-  background: rgba(184, 58, 45, 0.12);
+  color: var(--ordo-error);
+  background: var(--ordo-error-bg);
 }
 
 .results-header,
@@ -992,7 +993,7 @@ onUnmounted(() => {
   gap: 8px;
   padding: 14px;
   margin-bottom: 10px;
-  border-radius: 12px;
+  border-radius: var(--ordo-radius-xl);
   border: 1px solid var(--ordo-border-color);
   background: var(--ordo-bg-panel);
   text-align: left;
@@ -1000,8 +1001,8 @@ onUnmounted(() => {
 }
 
 .result-card.is-selected {
-  border-color: rgba(36, 104, 242, 0.35);
-  box-shadow: 0 0 0 1px rgba(36, 104, 242, 0.08);
+  border-color: color-mix(in srgb, var(--ordo-accent) 35%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ordo-accent) 20%, transparent);
 }
 
 .result-card__header {
@@ -1037,14 +1038,14 @@ onUnmounted(() => {
 
 .is-pass .result-card__status,
 .diagnostics-header__status.is-pass {
-  color: #117a44;
-  background: rgba(17, 122, 68, 0.12);
+  color: var(--ordo-success);
+  background: var(--ordo-success-bg);
 }
 
 .is-fail .result-card__status,
 .diagnostics-header__status.is-fail {
-  color: #b83a2d;
-  background: rgba(184, 58, 45, 0.12);
+  color: var(--ordo-error);
+  background: var(--ordo-error-bg);
 }
 
 .is-pending .result-card__status {
@@ -1054,7 +1055,7 @@ onUnmounted(() => {
 
 .result-card__failures {
   font-size: 12px;
-  color: #b83a2d;
+  color: var(--ordo-error);
   line-height: 1.5;
 }
 
@@ -1083,8 +1084,8 @@ onUnmounted(() => {
 
 .diagnostics-tab.is-active {
   color: var(--ordo-accent);
-  border-color: rgba(36, 104, 242, 0.24);
-  background: rgba(36, 104, 242, 0.06);
+  border-color: color-mix(in srgb, var(--ordo-accent) 24%, transparent);
+  background: var(--ordo-accent-bg);
 }
 
 .diagnostics-body {
@@ -1095,7 +1096,7 @@ onUnmounted(() => {
 .trace-step-card {
   border: 1px solid var(--ordo-border-color);
   background: var(--ordo-bg-panel);
-  border-radius: 12px;
+  border-radius: var(--ordo-radius-xl);
   padding: 14px;
   margin-bottom: 12px;
 }
@@ -1117,8 +1118,8 @@ onUnmounted(() => {
   border-radius: 999px;
   padding: 5px 10px;
   font-size: 11px;
-  color: #b83a2d;
-  background: rgba(184, 58, 45, 0.12);
+  color: var(--ordo-error);
+  background: var(--ordo-error-bg);
 }
 
 .compare-grid {
@@ -1130,16 +1131,16 @@ onUnmounted(() => {
 .compare-block,
 .snapshot-block {
   min-width: 0;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.03);
+  border-radius: var(--ordo-radius-xl);
+  background: var(--ordo-hover-bg);
   border: 1px solid transparent;
   padding: 10px;
 }
 
 .compare-block.mismatch,
 .output-diff-row.mismatch {
-  border-color: rgba(184, 58, 45, 0.22);
-  background: rgba(184, 58, 45, 0.05);
+  border-color: color-mix(in srgb, var(--ordo-error) 22%, transparent);
+  background: var(--ordo-error-bg);
 }
 
 .compare-block__label,
@@ -1156,7 +1157,7 @@ pre {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--ordo-font-mono);
   font-size: 11px;
   line-height: 1.55;
   color: var(--ordo-text-secondary);
@@ -1170,7 +1171,7 @@ pre {
 
 .output-diff-row {
   border: 1px solid var(--ordo-border-color);
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
   padding: 10px;
 }
 
@@ -1195,8 +1196,8 @@ pre {
 }
 
 .trace-summary__item {
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.03);
+  border-radius: var(--ordo-radius-xl);
+  background: var(--ordo-hover-bg);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -1236,7 +1237,7 @@ pre {
   border-radius: 999px;
   padding: 4px 8px;
   font-size: 11px;
-  background: rgba(36, 104, 242, 0.08);
+  background: var(--ordo-accent-bg);
   color: var(--ordo-accent);
 }
 
@@ -1265,13 +1266,13 @@ pre {
 
 .flow-replay {
   border: 1px solid var(--ordo-border-color);
-  border-radius: 12px;
+  border-radius: var(--ordo-radius-xl);
   overflow: hidden;
 }
 
 .decision-table-trace {
   border: 1px solid var(--ordo-border-color);
-  border-radius: 12px;
+  border-radius: var(--ordo-radius-xl);
   overflow: auto;
   background: var(--ordo-bg-panel);
   padding: 12px;

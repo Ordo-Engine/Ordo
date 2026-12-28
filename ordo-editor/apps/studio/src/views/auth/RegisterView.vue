@@ -64,10 +64,10 @@ async function handleRegister() {
       <ul class="brand-features">
         <li>
           <svg class="feat-check" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="8" fill="#22c55e" fill-opacity="0.15" />
+            <circle cx="8" cy="8" r="8" fill="var(--ordo-success-bg)" />
             <path
               d="M4.5 8l2.5 2.5 4.5-4.5"
-              stroke="#16a34a"
+              stroke="var(--ordo-success)"
               stroke-width="1.5"
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -77,10 +77,10 @@ async function handleRegister() {
         </li>
         <li>
           <svg class="feat-check" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="8" fill="#22c55e" fill-opacity="0.15" />
+            <circle cx="8" cy="8" r="8" fill="var(--ordo-success-bg)" />
             <path
               d="M4.5 8l2.5 2.5 4.5-4.5"
-              stroke="#16a34a"
+              stroke="var(--ordo-success)"
               stroke-width="1.5"
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -90,10 +90,10 @@ async function handleRegister() {
         </li>
         <li>
           <svg class="feat-check" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="8" fill="#22c55e" fill-opacity="0.15" />
+            <circle cx="8" cy="8" r="8" fill="var(--ordo-success-bg)" />
             <path
               d="M4.5 8l2.5 2.5 4.5-4.5"
-              stroke="#16a34a"
+              stroke="var(--ordo-success)"
               stroke-width="1.5"
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -202,7 +202,7 @@ async function handleRegister() {
 <style scoped>
 .auth-page {
   min-height: 100vh;
-  background: #f2f0ea;
+  background: var(--ordo-sidebar-bg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -234,7 +234,7 @@ async function handleRegister() {
 .brand-name {
   font-size: 20px;
   font-weight: 700;
-  color: #1a1714;
+  color: var(--ordo-text-primary);
   letter-spacing: -0.3px;
 }
 
@@ -247,14 +247,14 @@ async function handleRegister() {
 .brand-headline {
   font-size: 32px;
   font-weight: 700;
-  color: #1a1714;
+  color: var(--ordo-text-primary);
   line-height: 1.2;
   margin: 0;
 }
 
 .brand-tagline {
   font-size: 15px;
-  color: #5a534a;
+  color: var(--ordo-text-secondary);
   line-height: 1.7;
   margin: 0;
 }
@@ -273,7 +273,7 @@ async function handleRegister() {
   align-items: center;
   gap: 10px;
   font-size: 14px;
-  color: #3d3830;
+  color: var(--ordo-text-primary);
   line-height: 1.5;
 }
 
@@ -287,11 +287,9 @@ async function handleRegister() {
 .form-card {
   width: 400px;
   flex-shrink: 0;
-  background: #ffffff;
-  border-radius: 16px;
-  box-shadow:
-    0 4px 6px rgba(0, 0, 0, 0.04),
-    0 10px 40px rgba(0, 0, 0, 0.08);
+  background: var(--ordo-bg-panel);
+  border-radius: var(--ordo-radius-xl);
+  border: 1px solid var(--ordo-topbar-border);
   padding: 40px;
   display: flex;
   flex-direction: column;
@@ -312,9 +310,9 @@ async function handleRegister() {
 .disabled-icon {
   width: 44px;
   height: 44px;
-  border-radius: 10px;
-  background: #fef3c7;
-  color: #d97706;
+  border-radius: var(--ordo-radius-xl);
+  background: var(--ordo-warning-bg);
+  color: var(--ordo-warning);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -322,7 +320,7 @@ async function handleRegister() {
 
 .disabled-desc {
   font-size: 14px;
-  color: #5a534a;
+  color: var(--ordo-text-secondary);
   line-height: 1.65;
   margin: 0;
 }
@@ -350,13 +348,13 @@ async function handleRegister() {
 .form-title {
   font-size: 22px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--ordo-text-primary);
   margin: 0;
 }
 
 .form-sub {
   font-size: 13px;
-  color: #8a8178;
+  color: var(--ordo-text-secondary);
   margin: 0;
 }
 
@@ -375,7 +373,7 @@ async function handleRegister() {
 .field-label {
   font-size: 13px;
   font-weight: 500;
-  color: #374151;
+  color: var(--ordo-text-primary);
 }
 
 .submit-btn {
@@ -385,9 +383,9 @@ async function handleRegister() {
 .form-footer {
   text-align: center;
   font-size: 13px;
-  color: #8a8178;
+  color: var(--ordo-text-secondary);
   padding-top: 4px;
-  border-top: 1px solid #f0ede6;
+  border-top: 1px solid var(--ordo-border-light);
 }
 
 .form-link {

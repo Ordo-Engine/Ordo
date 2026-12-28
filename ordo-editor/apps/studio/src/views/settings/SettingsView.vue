@@ -264,7 +264,7 @@ onMounted(() => githubStore.fetchStatus());
 
 .settings-card {
   background: var(--ordo-bg-panel);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
 }
 
 .card-title {

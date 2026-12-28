@@ -355,7 +355,7 @@ function formatDate(iso: string) {
 .panel {
   background: var(--ordo-bg-panel);
   border: 1px solid var(--ordo-border-color);
-  border-radius: 10px;
+  border-radius: var(--ordo-radius-xl);
 }
 
 .stat-tile {
@@ -435,7 +435,7 @@ function formatDate(iso: string) {
   min-height: 58px;
   padding: 0 14px;
   border: 1px solid var(--ordo-border-color);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   display: grid;
   grid-template-columns: minmax(0, 1fr) 110px 140px;
   gap: 12px;
@@ -538,7 +538,7 @@ function formatDate(iso: string) {
 .fleet-summary__item {
   padding: 12px;
   border: 1px solid var(--ordo-border-color);
-  border-radius: 8px;
+  border-radius: var(--ordo-radius-xl);
   background: var(--ordo-bg-app);
 }
 

@@ -154,7 +154,7 @@ function canaryTargetName(envId: string | null) {
 }
 
 .env-card {
-  border-radius: 18px;
+  border-radius: var(--ordo-radius-xl);
   border: 1px solid var(--ordo-border-color);
 }
 

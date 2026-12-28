@@ -276,13 +276,6 @@ fn extract_optional_string(value: Option<&JsonValue>) -> Option<String> {
     value.and_then(|item| item.as_str()).map(str::to_string)
 }
 
-pub(super) fn extract_ruleset_version(snapshot: &JsonValue) -> Option<&str> {
-    snapshot
-        .get("config")
-        .and_then(|config| config.get("version"))
-        .and_then(|value| value.as_str())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

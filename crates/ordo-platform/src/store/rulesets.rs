@@ -13,6 +13,64 @@ fn draft_save_conflicts(current_seq: i64, expected_seq: i64) -> bool {
     current_seq != expected_seq
 }
 
+pub(super) async fn insert_deployment(
+    executor: impl PgExecutor<'_>,
+    dep: &RulesetDeployment,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO ruleset_deployments
+         (id, project_id, environment_id, ruleset_name, version, release_note, snapshot,
+          deployed_at, deployed_by, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(&dep.id)
+    .bind(&dep.project_id)
+    .bind(&dep.environment_id)
+    .bind(&dep.ruleset_name)
+    .bind(&dep.version)
+    .bind(&dep.release_note)
+    .bind(sqlx::types::Json(&dep.snapshot))
+    .bind(dep.deployed_at)
+    .bind(&dep.deployed_by)
+    .bind(dep.status.to_string())
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// The latest successful deployment of a ruleset to one environment, optionally only of
+/// one version or from before a point in time.
+pub(super) async fn find_successful_deployment(
+    executor: impl PgExecutor<'_>,
+    project_id: &str,
+    ruleset_name: &str,
+    environment_id: &str,
+    version: Option<&str>,
+    before: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<Option<RulesetDeployment>> {
+    let row = sqlx::query(
+        "SELECT d.id, d.project_id, d.environment_id, e.name AS environment_name,
+                d.ruleset_name, d.version, d.release_note, d.snapshot,
+                d.deployed_at, d.deployed_by, d.status
+         FROM ruleset_deployments d
+         LEFT JOIN project_environments e ON e.id = d.environment_id
+         WHERE d.project_id = $1 AND d.ruleset_name = $2 AND d.environment_id = $3
+           AND d.status = 'success'
+           AND ($4::text IS NULL OR d.version = $4)
+           AND ($5::timestamptz IS NULL OR d.deployed_at < $5)
+         ORDER BY d.deployed_at DESC
+         LIMIT 1",
+    )
+    .bind(project_id)
+    .bind(ruleset_name)
+    .bind(environment_id)
+    .bind(version)
+    .bind(before)
+    .fetch_optional(executor)
+    .await?;
+    row.as_ref().map(row_to_deployment).transpose()
+}
+
 fn extract_ruleset_version(draft: &serde_json::Value) -> Option<String> {
     draft
         .get("config")
@@ -309,25 +367,90 @@ impl PlatformStore {
     }
 
     pub async fn create_deployment(&self, dep: &RulesetDeployment) -> Result<()> {
-        sqlx::query(
+        insert_deployment(&self.pool, dep).await
+    }
+
+    /// What an environment runs: its latest successful deployment of the ruleset.
+    pub async fn find_live_deployment(
+        &self,
+        project_id: &str,
+        ruleset_name: &str,
+        environment_id: &str,
+    ) -> Result<Option<RulesetDeployment>> {
+        find_successful_deployment(
+            &self.pool,
+            project_id,
+            ruleset_name,
+            environment_id,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// The deployment a rollback of `execution` restores.
+    pub async fn find_rollback_deployment(
+        &self,
+        release: &ReleaseRequest,
+        execution: &ReleaseExecution,
+    ) -> Result<Option<RulesetDeployment>> {
+        if let Some(id) = &release.request_snapshot.rollback_deployment_id {
+            return self.get_deployment(&release.project_id, id).await;
+        }
+        // Started before the deployment was noted: look the version up. Only what was
+        // deployed before the start counts, or a release that reused the number of the
+        // version it replaced would be rolled back to itself.
+        let Some(version) = release.rollback_version() else {
+            return Ok(None);
+        };
+        find_successful_deployment(
+            &self.pool,
+            &release.project_id,
+            &release.ruleset_name,
+            &release.environment_id,
+            Some(version),
+            Some(execution.started_at),
+        )
+        .await
+    }
+
+    /// Add the deployment of every finished rollback that has none. Rollbacks used to
+    /// lose it: it named the worker as `deployed_by`, which has to be a user, so the
+    /// insert failed and the environment still seemed to run the version that had been
+    /// rolled back. The id is that of the execution, as for new rollbacks, so this can
+    /// run any number of times.
+    pub async fn backfill_rollback_deployments(&self) -> Result<u64> {
+        let result = sqlx::query(
             "INSERT INTO ruleset_deployments
              (id, project_id, environment_id, ruleset_name, version, release_note, snapshot,
               deployed_at, deployed_by, status)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+             SELECT h.release_execution_id, r.project_id, r.environment_id, r.ruleset_name,
+                    restored.version, 'Rollback for release ' || r.id, restored.snapshot,
+                    h.created_at, NULL, 'success'
+             FROM release_request_history h
+             JOIN release_requests r ON r.id = h.release_request_id
+             CROSS JOIN LATERAL (
+                 SELECT d.version, d.snapshot
+                 FROM ruleset_deployments d
+                 WHERE d.project_id = r.project_id
+                   AND d.ruleset_name = r.ruleset_name
+                   AND d.environment_id = r.environment_id
+                   AND d.version = h.detail->>'rollback_version'
+                   AND d.status = 'success'
+                   AND d.deployed_at < h.created_at
+                 ORDER BY d.deployed_at DESC
+                 LIMIT 1
+             ) restored
+             WHERE h.action = 'rollback_completed'
+               AND h.release_execution_id IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM ruleset_deployments d WHERE d.id = h.release_execution_id
+               )
+             ON CONFLICT (id) DO NOTHING",
         )
-        .bind(&dep.id)
-        .bind(&dep.project_id)
-        .bind(&dep.environment_id)
-        .bind(&dep.ruleset_name)
-        .bind(&dep.version)
-        .bind(&dep.release_note)
-        .bind(sqlx::types::Json(&dep.snapshot))
-        .bind(dep.deployed_at)
-        .bind(&dep.deployed_by)
-        .bind(dep.status.to_string())
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(result.rows_affected())
     }
 
     pub async fn update_deployment_status(

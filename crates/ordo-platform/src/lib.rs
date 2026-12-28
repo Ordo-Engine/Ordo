@@ -119,6 +119,14 @@ pub async fn bootstrap_platform_store(store: &Arc<PlatformStore>) -> anyhow::Res
         tracing::warn!("notify_unnotified_release_approvers failed: {}", e);
     }
 
+    match store.backfill_rollback_deployments().await {
+        Ok(n) if n > 0 => {
+            tracing::warn!(count = n, "Added missing deployment records of rollbacks")
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!("backfill_rollback_deployments: {}", e),
+    }
+
     match store.fail_stuck_queued_deployments().await {
         Ok(n) if n > 0 => tracing::warn!(
             count = n,

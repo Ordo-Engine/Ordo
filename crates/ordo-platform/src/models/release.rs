@@ -317,6 +317,12 @@ pub struct ReleaseRequestSnapshot {
     /// creating a new one. `None` for governed UI releases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publish_deployment_id: Option<String>,
+    /// The deployment this release replaced, and so the one a rollback restores. Set
+    /// each time the release starts. An id, because a version number can be used more
+    /// than once. `None` before the first start, when the environment had nothing to
+    /// go back to, and for releases started before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_deployment_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -348,6 +354,17 @@ pub struct ReleaseRequest {
     pub max_execution_attempts: i32,
     pub is_closed: bool,
     pub approvals: Vec<ReleaseApprovalRecord>,
+}
+
+impl ReleaseRequest {
+    /// The version a rollback restores: the one that was live in the environment when
+    /// the release last started, or when it was submitted if it has not started yet.
+    pub fn rollback_version(&self) -> Option<&str> {
+        self.version_diff
+            .rollback_version
+            .as_deref()
+            .or(self.rollback_version.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

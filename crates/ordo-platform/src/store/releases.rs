@@ -1,3 +1,4 @@
+use super::rulesets::{find_successful_deployment, insert_deployment};
 use super::*;
 use crate::release::{
     eligible_approver_ids, open_slot_for, status_after_review, visible_approvals, Approver,
@@ -5,7 +6,7 @@ use crate::release::{
 
 /// A release-history row to be written as part of a larger transaction.
 ///
-/// Used by [`PlatformStore::create_release_execution_with_instances`] so the
+/// Used by [`PlatformStore::start_release_execution`] so the
 /// initial execution, its instances, and their history rows are persisted
 /// atomically (all-or-nothing).
 pub struct NewReleaseHistory {
@@ -18,6 +19,35 @@ pub struct NewReleaseHistory {
     pub from_status: Option<String>,
     pub to_status: Option<String>,
     pub detail: serde_json::Value,
+}
+
+/// Why a release could not start. The loser of a race gets this, not a database error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RolloutConflict {
+    /// The request is no longer in the state it was read in: someone else started it.
+    Request,
+    /// Another release of the ruleset to the environment is running.
+    Target,
+}
+
+impl std::fmt::Display for RolloutConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Request => "Release execution is already in progress",
+            Self::Target => {
+                "Another rollout of this ruleset to this environment is already in progress"
+            }
+        })
+    }
+}
+
+impl std::error::Error for RolloutConflict {}
+
+/// The deployment row that goes with a finished execution.
+pub enum FinishedDeployment<'a> {
+    New(&'a RulesetDeployment),
+    /// A direct publish created its row up front.
+    Dispatched(&'a str),
 }
 
 impl PlatformStore {
@@ -607,43 +637,108 @@ impl PlatformStore {
             .expect("just inserted"))
     }
 
-    /// Create a release execution together with its instances and initial
-    /// history rows in a single transaction.
+    /// Start a release: create its execution, instances and initial history, and mark
+    /// the request `executing`, all in one transaction, so a crash partway through
+    /// leaves nothing behind.
     ///
-    /// This makes release orchestration atomic: a crash partway through can no
-    /// longer leave a half-created instance set or orphaned execution behind —
-    /// either everything commits or nothing does.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_release_execution_with_instances(
+    /// Releases of one ruleset to one environment start one at a time and never while
+    /// another is running. That makes the deployment that is live now the one this
+    /// release replaces, so it is noted as the rollback target here. The version noted
+    /// on submission may have been replaced while the request waited, or since an
+    /// earlier attempt. A failed attempt has no successful deployment and a completed
+    /// release can't start again, so a release never finds its own.
+    ///
+    /// `build` gets that deployment and returns the instances and history to write.
+    pub async fn start_release_execution(
         &self,
         id: &str,
-        release_request_id: &str,
-        status: ReleaseExecutionStatus,
-        current_batch: i32,
+        request: &ReleaseRequest,
         total_batches: i32,
         strategy: &RolloutStrategy,
         triggered_by: Option<&str>,
-        instances: &[ReleaseExecutionInstance],
-        history: &[NewReleaseHistory],
+        build: impl FnOnce(
+            Option<&RulesetDeployment>,
+        ) -> (Vec<ReleaseExecutionInstance>, Vec<NewReleaseHistory>),
     ) -> Result<ReleaseExecution> {
         let mut tx = self.pool.begin().await?;
 
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!(
+                "ordo-platform:release-target:{}:{}:{}",
+                request.project_id, request.environment_id, request.ruleset_name
+            ))
+            .execute(&mut *tx)
+            .await?;
+
+        let claimed = sqlx::query(
+            "UPDATE release_requests SET status = 'executing', updated_at = NOW()
+             WHERE id = $1 AND status = $2",
+        )
+        .bind(&request.id)
+        .bind(request.status.to_string())
+        .execute(&mut *tx)
+        .await?;
+        if claimed.rows_affected() == 0 {
+            return Err(RolloutConflict::Request.into());
+        }
+        if has_active_release_execution(
+            &mut *tx,
+            &request.project_id,
+            &request.ruleset_name,
+            &request.environment_id,
+        )
+        .await?
+        {
+            return Err(RolloutConflict::Target.into());
+        }
+
+        // A direct publish is not a release that can be rolled back.
+        let replaced = if request.request_snapshot.publish_deployment_id.is_some() {
+            None
+        } else {
+            let live = find_successful_deployment(
+                &mut *tx,
+                &request.project_id,
+                &request.ruleset_name,
+                &request.environment_id,
+                None,
+                None,
+            )
+            .await?;
+            sqlx::query(
+                "UPDATE release_requests
+                 SET rollback_version = $2,
+                     version_diff = version_diff
+                         || jsonb_build_object('rollback_version', $2::text),
+                     request_snapshot = request_snapshot
+                         || jsonb_build_object('rollback_deployment_id', $3::text)
+                 WHERE id = $1",
+            )
+            .bind(&request.id)
+            .bind(live.as_ref().map(|deployment| &deployment.version))
+            .bind(live.as_ref().map(|deployment| &deployment.id))
+            .execute(&mut *tx)
+            .await?;
+            live
+        };
+        let (instances, history) = build(replaced.as_ref());
+
+        // The clock, not the start of the transaction: it may have waited for the lock.
         sqlx::query(
             "INSERT INTO release_executions
              (id, release_request_id, status, current_batch, total_batches, next_batch_at, strategy_snapshot, started_at, triggered_by)
-             VALUES ($1, $2, $3, $4, $5, NULL, $6, NOW(), $7)",
+             VALUES ($1, $2, $3, 0, $4, NULL, $5, clock_timestamp(), $6)",
         )
         .bind(id)
-        .bind(release_request_id)
-        .bind(status.to_string())
-        .bind(current_batch)
+        .bind(&request.id)
+        .bind(ReleaseExecutionStatus::RollingOut.to_string())
         .bind(total_batches)
         .bind(sqlx::types::Json(strategy.clone()))
         .bind(triggered_by)
         .execute(&mut *tx)
         .await?;
 
-        for instance in instances {
+        for instance in &instances {
             sqlx::query(
                 "INSERT INTO release_execution_instances
                  (id, release_execution_id, instance_id, instance_name, zone, batch_index, current_version, target_version,
@@ -667,12 +762,12 @@ impl PlatformStore {
             .await?;
         }
 
-        for entry in history {
+        for entry in &history {
             sqlx::query(
                 "INSERT INTO release_request_history
                  (id, release_request_id, release_execution_id, instance_id, scope, action,
                   actor_type, actor_id, actor_name, actor_email, from_status, to_status, detail, created_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())",
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, clock_timestamp())",
             )
             .bind(uuid::Uuid::new_v4().to_string())
             .bind(&entry.release_request_id)
@@ -697,6 +792,43 @@ impl PlatformStore {
             .get_release_execution(id)
             .await?
             .expect("just inserted"))
+    }
+
+    /// Mark an execution completed and record what now runs in the environment. Both or
+    /// neither: another release may start as soon as this one counts as completed, and
+    /// it replaces the deployment recorded here.
+    pub async fn complete_release_execution(
+        &self,
+        execution_id: &str,
+        from_status: &ReleaseExecutionStatus,
+        total_batches: i32,
+        deployment: FinishedDeployment<'_>,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let updated = sqlx::query(
+            "UPDATE release_executions
+             SET status = 'completed', current_batch = $3, finished_at = NOW()
+             WHERE id = $1 AND status = $2",
+        )
+        .bind(execution_id)
+        .bind(from_status.to_string())
+        .bind(total_batches)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() == 0 {
+            anyhow::bail!("release execution is no longer {from_status}");
+        }
+        match deployment {
+            FinishedDeployment::New(deployment) => insert_deployment(&mut *tx, deployment).await?,
+            FinishedDeployment::Dispatched(id) => {
+                sqlx::query("UPDATE ruleset_deployments SET status = 'success' WHERE id = $1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn update_release_execution_status(
@@ -1051,24 +1183,7 @@ impl PlatformStore {
         ruleset_name: &str,
         environment_id: &str,
     ) -> Result<bool> {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS (
-                 SELECT 1
-                 FROM release_executions e
-                 JOIN release_requests r ON r.id = e.release_request_id
-                 WHERE r.project_id = $1
-                   AND r.ruleset_name = $2
-                   AND r.environment_id = $3
-                   AND e.status IN ('preparing', 'waiting_start', 'rolling_out', 'paused',
-                                    'verifying', 'rollback_in_progress')
-             )",
-        )
-        .bind(project_id)
-        .bind(ruleset_name)
-        .bind(environment_id)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(exists)
+        has_active_release_execution(&self.pool, project_id, ruleset_name, environment_id).await
     }
 
     pub async fn list_worker_claimable_release_executions(
@@ -1108,6 +1223,9 @@ impl PlatformStore {
             .await?;
 
         if locked {
+            // The lock lives as long as the connection. Back in the pool it would keep
+            // the next claim out, such as the rollback of this execution.
+            conn.close_on_drop();
             Ok(Some(conn))
         } else {
             Ok(None)
@@ -1343,4 +1461,30 @@ impl PlatformStore {
         .await?;
         rows.iter().map(row_to_release_request_history).collect()
     }
+}
+
+async fn has_active_release_execution(
+    executor: impl PgExecutor<'_>,
+    project_id: &str,
+    ruleset_name: &str,
+    environment_id: &str,
+) -> Result<bool> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1
+             FROM release_executions e
+             JOIN release_requests r ON r.id = e.release_request_id
+             WHERE r.project_id = $1
+               AND r.ruleset_name = $2
+               AND r.environment_id = $3
+               AND e.status IN ('preparing', 'waiting_start', 'rolling_out', 'paused',
+                                'verifying', 'rollback_in_progress')
+         )",
+    )
+    .bind(project_id)
+    .bind(ruleset_name)
+    .bind(environment_id)
+    .fetch_one(executor)
+    .await?;
+    Ok(exists)
 }

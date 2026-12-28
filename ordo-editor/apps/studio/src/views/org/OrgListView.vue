@@ -8,6 +8,7 @@ import { useSystemStore } from '@/stores/system';
 import { useProjectStore } from '@/stores/project';
 import { MessagePlugin } from 'tdesign-vue-next';
 import type { Role } from '@/api/types';
+import NoOrganization from '@/components/NoOrganization.vue';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -133,7 +134,11 @@ async function selectAndGo(orgId: string) {
         <h2 class="page-title">{{ t('org.title') }}</h2>
         <p class="page-subtitle">{{ t('org.subtitle') }}</p>
       </div>
-      <t-button v-if="systemStore.allowOrgCreation" theme="primary" @click="openCreateRoot">
+      <t-button
+        v-if="systemStore.allowOrgCreation && rootOrgs.length > 0"
+        theme="primary"
+        @click="openCreateRoot"
+      >
         <t-icon name="add" />
         {{ t('org.new') }}
       </t-button>
@@ -151,13 +156,7 @@ async function selectAndGo(orgId: string) {
     </div>
 
     <!-- Empty -->
-    <div v-else-if="rootOrgs.length === 0" class="state-center">
-      <t-empty :title="t('org.emptyTitle')" :description="t('org.emptyDesc')">
-        <template v-if="systemStore.allowOrgCreation" #action>
-          <t-button theme="primary" @click="openCreateRoot">{{ t('org.createBtn') }}</t-button>
-        </template>
-      </t-empty>
-    </div>
+    <NoOrganization v-else-if="rootOrgs.length === 0" />
 
     <!-- Hierarchy list -->
     <div v-else class="org-list">
@@ -297,13 +296,6 @@ async function selectAndGo(orgId: string) {
   font-size: 13px;
   color: var(--ordo-text-secondary);
   margin: 0;
-}
-
-.state-center {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-height: 240px;
 }
 
 /* ── Org list ──────────────────────────────────────────────────────────────── */

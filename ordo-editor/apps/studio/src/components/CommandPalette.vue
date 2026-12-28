@@ -167,7 +167,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
             v-model="query"
             class="palette-input"
             :placeholder="t('search.placeholder')"
-            @keydown="onPaletteKey"
           />
           <kbd class="palette-esc" @click="close">Esc</kbd>
         </div>

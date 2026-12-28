@@ -774,7 +774,7 @@ async function handleCreateOrg() {
                     navigate(`/orgs/${currentOrgId}/notifications`);
                   "
                 >
-                  <t-icon name="inbox" size="13px" />
+                  <t-icon name="mail" size="13px" />
                   <span>{{ t('notifications.viewInbox') }}</span>
                 </button>
               </div>

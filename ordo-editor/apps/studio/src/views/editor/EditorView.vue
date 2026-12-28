@@ -3427,7 +3427,7 @@ onUnmounted(() => {
         <t-form-item :label="t('editor.typeLabel')">
           <t-radio-group v-model="newType" variant="default-filled">
             <t-radio-button value="flow">
-              <t-icon name="flowchart" size="14px" />
+              <t-icon name="tree-round-dot-vertical" size="14px" />
               {{ t('editor.flowType') }}
             </t-radio-button>
             <t-radio-button value="table">

@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::{FinishedDeployment, NewReleaseHistory, RolloutConflict};
 use std::time::Duration;
 use tracing::{error, info, warn};
 
@@ -17,14 +18,21 @@ fn execution_is_active(execution: &ReleaseExecution) -> bool {
     )
 }
 
-/// True when `err` is the `release_executions_one_active_per_request` unique-index
-/// violation — the DB backstop for two concurrent executes of the same request.
-/// The loser of that race should get a 409, not a 500.
-fn is_active_execution_conflict(err: &anyhow::Error) -> bool {
-    err.downcast_ref::<sqlx::Error>()
+/// The loser of a race to start a release should get a 409, not a 500. The unique index
+/// `release_executions_one_active_per_request` is the backstop for one request.
+pub(crate) fn start_release_error(err: anyhow::Error) -> PlatformError {
+    if let Some(conflict) = err.downcast_ref::<RolloutConflict>() {
+        return PlatformError::conflict(conflict.to_string());
+    }
+    let index_violation = err
+        .downcast_ref::<sqlx::Error>()
         .and_then(|e| e.as_database_error())
         .and_then(|db| db.constraint())
-        == Some("release_executions_one_active_per_request")
+        == Some("release_executions_one_active_per_request");
+    if index_violation {
+        return PlatformError::conflict(RolloutConflict::Request.to_string());
+    }
+    PlatformError::Internal(err)
 }
 
 fn instance_is_terminal(status: &ReleaseInstanceStatus) -> bool {
@@ -241,6 +249,58 @@ async fn update_release_execution_status_with_history(
         detail,
     )
     .await
+}
+
+/// Complete an execution, recording what now runs in the environment with it.
+async fn complete_release_execution_with_history(
+    state: &AppState,
+    release_request_id: &str,
+    execution_id: &str,
+    total_batches: i32,
+    deployment: FinishedDeployment<'_>,
+    actor: &ReleaseHistoryActor,
+    detail: JsonValue,
+) -> anyhow::Result<()> {
+    let previous = state
+        .store
+        .get_release_execution(execution_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Release execution not found"))?
+        .status;
+    validate_release_execution_transition(&previous, &ReleaseExecutionStatus::Completed)?;
+    state
+        .store
+        .complete_release_execution(execution_id, &previous, total_batches, deployment)
+        .await?;
+    crate::metrics::record_release_execution_succeeded();
+
+    // It did complete, whatever happens to its history.
+    if let Err(e) = append_release_history(
+        state,
+        release_request_id,
+        Some(execution_id),
+        None,
+        ReleaseHistoryScope::Execution,
+        "execution_status_changed",
+        actor,
+        Some(previous.to_string()),
+        Some(ReleaseExecutionStatus::Completed.to_string()),
+        detail,
+    )
+    .await
+    {
+        error!(execution_id, "Failed to append completion history: {e}");
+    }
+    Ok(())
+}
+
+/// True once a rollback was asked for while the rollout was paused. The rollout then
+/// has to leave the execution alone; the worker claims it again to roll it back.
+async fn rollback_took_over(state: &AppState, execution_id: &str) -> bool {
+    matches!(
+        state.store.get_release_execution(execution_id).await,
+        Ok(Some(execution)) if execution.status == ReleaseExecutionStatus::RollbackInProgress
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -548,22 +608,6 @@ pub async fn execute_release_request(
             "Release execution is already in progress",
         ));
     }
-    // Cross-request guard: a *different* request (e.g. a direct publish's internal
-    // request) may already be rolling this ruleset out to this environment.
-    if state
-        .store
-        .has_active_release_execution_for_target(
-            &project_id,
-            &release.ruleset_name,
-            &release.environment_id,
-        )
-        .await
-        .map_err(PlatformError::Internal)?
-    {
-        return Err(PlatformError::conflict(
-            "Another rollout of this ruleset to this environment is already in progress",
-        ));
-    }
     release_request_can_execute(&release.status, execution_attempts)
         .map_err(|err| PlatformError::conflict(err.to_string()))?;
 
@@ -595,40 +639,19 @@ pub async fn execute_release_request(
         .map_err(PlatformError::Internal)?;
     let actor = user_history_actor(&claims, executor.as_ref());
 
-    set_release_request_status_with_history(
-        &state,
-        &release.id,
-        release.status.clone(),
-        ReleaseRequestStatus::Executing,
-        &actor,
-        serde_json::json!({
-            "reason": "execution_requested",
-            "triggered_by": claims.sub,
-        }),
-    )
-    .await
-    .map_err(PlatformError::Internal)?;
-
     let execution =
         enqueue_release_execution(&state, &release, &env, &bound_servers, &actor, &claims.sub)
             .await
-            .map_err(|err| {
-                if is_active_execution_conflict(&err) {
-                    PlatformError::conflict("Release execution is already in progress")
-                } else {
-                    PlatformError::Internal(err)
-                }
-            })?;
+            .map_err(start_release_error)?;
 
     Ok(Json(execution))
 }
 
-/// Build the per-server instance set + initial history and write them with the
-/// execution in a single transaction, leaving it `RollingOut` for the worker to
-/// claim. Shared by the governed `execute_release_request` path and the direct
-/// publish path (`create_publish_execution`). It does NOT transition the request
-/// status — the caller owns that (direct publish mints its internal request already
-/// in the right state).
+/// Start a release: mark the request `Executing`, note what the release replaces and
+/// write the execution with its per-server instances and initial history, all in a
+/// single transaction. Leaves it `RollingOut` for the worker to claim. Shared by the
+/// governed `execute_release_request` path and direct publishes, whose internal request
+/// is born `Executing`. Map the error with [`start_release_error`].
 pub(crate) async fn enqueue_release_execution(
     state: &AppState,
     release: &ReleaseRequest,
@@ -643,119 +666,136 @@ pub(crate) async fn enqueue_release_execution(
     let total_batches = total_instances.div_ceil(batch_size);
     let execution_id = Uuid::new_v4().to_string();
 
-    let current_version = release
-        .version_diff
-        .from_version
-        .clone()
-        .unwrap_or_else(|| "unreleased".to_string());
+    let build = |replaced: Option<&RulesetDeployment>| {
+        let current_version = replaced
+            .map(|deployment| deployment.version.clone())
+            .unwrap_or_else(|| "unreleased".to_string());
 
-    let mut instances = Vec::with_capacity(bound_servers.len());
-    for (idx, server) in bound_servers.iter().enumerate() {
-        let batch_index = (idx / batch_size) as i32 + 1;
-        let instance = ReleaseExecutionInstance {
-            id: Uuid::new_v4().to_string(),
-            release_execution_id: execution_id.clone(),
-            instance_id: server.id.clone(),
-            instance_name: server.name.clone(),
-            zone: server
-                .labels
-                .get("zone")
-                .and_then(|value| value.as_str())
-                .map(str::to_string),
-            batch_index,
-            current_version: current_version.clone(),
-            target_version: release.version.clone(),
-            status: if batch_index == 1 {
-                ReleaseInstanceStatus::Pending
-            } else {
-                ReleaseInstanceStatus::WaitingBatch
-            },
-            scheduled_at: None,
-            updated_at: Utc::now(),
-            message: if batch_index == 1 {
-                Some("Queued for immediate rollout".to_string())
-            } else {
-                Some(format!("Waiting for batch {}", batch_index))
-            },
-            metric_summary: None,
-        };
-        instances.push(instance);
-    }
+        let mut instances = Vec::with_capacity(bound_servers.len());
+        for (idx, server) in bound_servers.iter().enumerate() {
+            let batch_index = (idx / batch_size) as i32 + 1;
+            let instance = ReleaseExecutionInstance {
+                id: Uuid::new_v4().to_string(),
+                release_execution_id: execution_id.clone(),
+                instance_id: server.id.clone(),
+                instance_name: server.name.clone(),
+                zone: server
+                    .labels
+                    .get("zone")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string),
+                batch_index,
+                current_version: current_version.clone(),
+                target_version: release.version.clone(),
+                status: if batch_index == 1 {
+                    ReleaseInstanceStatus::Pending
+                } else {
+                    ReleaseInstanceStatus::WaitingBatch
+                },
+                scheduled_at: None,
+                updated_at: Utc::now(),
+                message: if batch_index == 1 {
+                    Some("Queued for immediate rollout".to_string())
+                } else {
+                    Some(format!("Waiting for batch {}", batch_index))
+                },
+                metric_summary: None,
+            };
+            instances.push(instance);
+        }
 
-    // Assemble the initial history rows up front so the execution, its
-    // instances, and their history are written in a single transaction (C11):
-    // a crash mid-rollout can no longer leave a partial instance set behind.
-    let mut history = Vec::with_capacity(2 + instances.len());
-    history.push(crate::store::NewReleaseHistory {
-        release_request_id: release.id.clone(),
-        release_execution_id: Some(execution_id.clone()),
-        instance_id: None,
-        scope: ReleaseHistoryScope::Execution,
-        action: "execution_created".to_string(),
-        actor: actor.clone(),
-        from_status: None,
-        to_status: Some(ReleaseExecutionStatus::RollingOut.to_string()),
-        detail: serde_json::json!({
-            "ruleset_name": release.ruleset_name,
-            "version": release.version,
-            "environment_id": release.environment_id,
-            "environment_name": env.name,
-            "batch_size": batch_size,
-            "total_batches": total_batches,
-            "total_instances": total_instances,
-            "rollout_strategy": strategy,
-        }),
-    });
-    history.push(crate::store::NewReleaseHistory {
-        release_request_id: release.id.clone(),
-        release_execution_id: Some(execution_id.clone()),
-        instance_id: None,
-        scope: ReleaseHistoryScope::Execution,
-        action: "execution_queued".to_string(),
-        actor: actor.clone(),
-        from_status: None,
-        to_status: None,
-        detail: serde_json::json!({
-            "ruleset_name": release.ruleset_name,
-            "version": release.version,
-            "environment_name": env.name,
-            "worker": "ordo-platform-worker",
-        }),
-    });
-    for instance in &instances {
-        history.push(crate::store::NewReleaseHistory {
+        // Assemble the initial history rows up front so the execution, its
+        // instances, and their history are written in a single transaction (C11):
+        // a crash mid-rollout can no longer leave a partial instance set behind.
+        let mut history = Vec::with_capacity(3 + instances.len());
+        if release.status != ReleaseRequestStatus::Executing {
+            history.push(NewReleaseHistory {
+                release_request_id: release.id.clone(),
+                release_execution_id: None,
+                instance_id: None,
+                scope: ReleaseHistoryScope::Request,
+                action: "request_status_changed".to_string(),
+                actor: actor.clone(),
+                from_status: Some(release.status.to_string()),
+                to_status: Some(ReleaseRequestStatus::Executing.to_string()),
+                detail: serde_json::json!({
+                    "reason": "execution_requested",
+                    "triggered_by": triggered_by,
+                }),
+            });
+        }
+        history.push(NewReleaseHistory {
             release_request_id: release.id.clone(),
             release_execution_id: Some(execution_id.clone()),
-            instance_id: Some(instance.id.clone()),
-            scope: ReleaseHistoryScope::Instance,
-            action: "instance_initialized".to_string(),
+            instance_id: None,
+            scope: ReleaseHistoryScope::Execution,
+            action: "execution_created".to_string(),
             actor: actor.clone(),
             from_status: None,
-            to_status: Some(instance.status.to_string()),
+            to_status: Some(ReleaseExecutionStatus::RollingOut.to_string()),
             detail: serde_json::json!({
-                "instance_name": instance.instance_name,
-                "target_instance_id": instance.instance_id,
-                "batch_index": instance.batch_index,
-                "zone": instance.zone,
-                "current_version": instance.current_version,
-                "target_version": instance.target_version,
-                "message": instance.message,
+                "ruleset_name": release.ruleset_name,
+                "version": release.version,
+                "environment_id": release.environment_id,
+                "environment_name": env.name,
+                "batch_size": batch_size,
+                "total_batches": total_batches,
+                "total_instances": total_instances,
+                "rollout_strategy": strategy,
+                "rollback_version": replaced.map(|deployment| &deployment.version),
             }),
         });
-    }
+        history.push(NewReleaseHistory {
+            release_request_id: release.id.clone(),
+            release_execution_id: Some(execution_id.clone()),
+            instance_id: None,
+            scope: ReleaseHistoryScope::Execution,
+            action: "execution_queued".to_string(),
+            actor: actor.clone(),
+            from_status: None,
+            to_status: None,
+            detail: serde_json::json!({
+                "ruleset_name": release.ruleset_name,
+                "version": release.version,
+                "environment_name": env.name,
+                "worker": "ordo-platform-worker",
+            }),
+        });
+        for instance in &instances {
+            history.push(NewReleaseHistory {
+                release_request_id: release.id.clone(),
+                release_execution_id: Some(execution_id.clone()),
+                instance_id: Some(instance.id.clone()),
+                scope: ReleaseHistoryScope::Instance,
+                action: "instance_initialized".to_string(),
+                actor: actor.clone(),
+                from_status: None,
+                to_status: Some(instance.status.to_string()),
+                detail: serde_json::json!({
+                    "instance_name": instance.instance_name,
+                    "target_instance_id": instance.instance_id,
+                    "batch_index": instance.batch_index,
+                    "zone": instance.zone,
+                    "current_version": instance.current_version,
+                    "target_version": instance.target_version,
+                    "message": instance.message,
+                }),
+            });
+        }
 
+        (instances, history)
+    };
+
+    validate_release_request_transition(&release.status, &ReleaseRequestStatus::Executing)?;
     let execution = state
         .store
-        .create_release_execution_with_instances(
+        .start_release_execution(
             &execution_id,
-            &release.id,
-            ReleaseExecutionStatus::RollingOut,
-            0,
+            release,
             total_batches as i32,
             &strategy,
             Some(triggered_by),
-            &instances,
-            &history,
+            build,
         )
         .await?;
 
@@ -785,7 +825,6 @@ struct RollingDeploymentContext {
     deployer_email: Option<String>,
     deployer_display_name: Option<String>, // None if user record not found
     auto_rollback: bool,
-    rollback_version: Option<String>,
     release_note: Option<String>,
     /// Set when this execution was synthesized by a direct publish — the id of the
     /// `RulesetDeployment` row created up front (status `Dispatched`) that the worker
@@ -1001,11 +1040,6 @@ async fn build_rolling_context(
         deployer_email: deployer.as_ref().map(|user| user.email.clone()),
         deployer_display_name: deployer.as_ref().map(|user| user.display_name.clone()),
         auto_rollback: release.request_snapshot.rollback_policy.auto_rollback,
-        rollback_version: release
-            .version_diff
-            .rollback_version
-            .clone()
-            .or_else(|| release.rollback_version.clone()),
         release_note: release.release_note,
         publish_deployment_id: release.request_snapshot.publish_deployment_id.clone(),
     })
@@ -1029,32 +1063,16 @@ async fn build_rollback_context(
         .ok_or_else(|| {
             anyhow::Error::new(SetupDependencyMissing("Environment not found".into()))
         })?;
-    let rollback_version = execution
-        .instances
-        .first()
-        .map(|instance| instance.target_version.clone())
-        .or_else(|| release.version_diff.rollback_version.clone())
-        .or_else(|| release.rollback_version.clone())
-        .ok_or_else(|| {
-            anyhow::Error::new(SetupDependencyMissing(
-                "Release request has no rollback version".into(),
-            ))
-        })?;
     let rollback_deployment = state
         .store
-        .list_deployments(&release.project_id, Some(&release.ruleset_name), 50)
+        .find_rollback_deployment(&release, &execution)
         .await?
-        .into_iter()
-        .find(|deployment| {
-            deployment.environment_id == release.environment_id
-                && deployment.version == rollback_version
-                && deployment.status == DeploymentStatus::Success
-        })
         .ok_or_else(|| {
             anyhow::Error::new(SetupDependencyMissing(
                 "Rollback deployment snapshot not found".into(),
             ))
         })?;
+    let rollback_version = rollback_deployment.version;
 
     // Re-inline sub-rules into the target snapshot before dispatching the rollback.
     // A direct publish's deployment row stores the un-inlined authored draft, so
@@ -1155,7 +1173,6 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
         deployer_email,
         deployer_display_name,
         auto_rollback,
-        rollback_version,
         release_note,
         publish_deployment_id,
     } = ctx;
@@ -1246,7 +1263,10 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
                         tokio::time::sleep(Duration::from_secs(3)).await;
                         continue;
                     }
-                    ReleaseExecutionStatus::Failed => return,
+                    // A rollback asked for while paused takes over from here.
+                    ReleaseExecutionStatus::Failed | ReleaseExecutionStatus::RollbackInProgress => {
+                        return
+                    }
                     _ => break,
                 },
                 _ => break,
@@ -1408,6 +1428,9 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
                         }
                     }
                     Err(err) => {
+                        if rollback_took_over(&state, &execution_id).await {
+                            return;
+                        }
                         let msg = err.to_string();
                         error!(execution_id, "Batch feedback failed: {msg}");
                         let _ = append_release_history(
@@ -1531,6 +1554,10 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
         }
     }
 
+    if rollback_took_over(&state, &execution_id).await {
+        return;
+    }
+
     if failed {
         let _ = state
             .store
@@ -1579,32 +1606,38 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
 
         // Auto-rollback to previous version if configured
         if auto_rollback {
-            if let Some(rb_version) = &rollback_version {
-                info!(execution_id, rollback_version = %rb_version, "Starting auto-rollback");
-                let _ = trigger_auto_rollback(
-                    &state,
-                    &execution_id,
-                    &env,
-                    &project_id,
-                    &release_id,
-                    &ruleset_name,
-                    rb_version,
-                    &deployed_by,
-                )
-                .await;
+            if let Err(e) = trigger_auto_rollback(&state, &execution_id, &release_id).await {
+                error!(execution_id, "Failed to start auto-rollback: {e}");
             }
         }
         return;
     }
 
-    // All batches succeeded
-    if let Err(e) = update_release_execution_status_with_history(
+    // All batches succeeded. A direct publish created its deployment row up front (status
+    // `Dispatched`); that same row becomes `Success` so studio's poll sees it settle. A
+    // governed UI release has no pre-created row, so insert one.
+    let deployment = RulesetDeployment {
+        id: Uuid::new_v4().to_string(),
+        project_id: project_id.clone(),
+        environment_id: env.id.clone(),
+        environment_name: Some(env.name.clone()),
+        ruleset_name: ruleset_name.clone(),
+        version: version.clone(),
+        release_note: release_note.clone(),
+        snapshot: draft.clone(),
+        deployed_at: Utc::now(),
+        deployed_by: Some(deployed_by.clone()),
+        status: DeploymentStatus::Success,
+    };
+    if let Err(e) = complete_release_execution_with_history(
         &state,
         &release_id,
         &execution_id,
-        None,
-        ReleaseExecutionStatus::Completed,
-        Some(total_batches as i32),
+        total_batches as i32,
+        match &publish_deployment_id {
+            Some(deployment_id) => FinishedDeployment::Dispatched(deployment_id),
+            None => FinishedDeployment::New(&deployment),
+        },
         &system_actor,
         serde_json::json!({
             "total_batches": total_batches,
@@ -1612,7 +1645,10 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
     )
     .await
     {
-        error!(execution_id, "Failed to mark execution Completed: {e}");
+        // Still claimable (or paused): the next claim finds every instance done and
+        // gets here again.
+        error!(execution_id, "Failed to complete execution: {e}");
+        return;
     }
     if let Err(e) = set_release_request_status_with_history(
         &state,
@@ -1638,39 +1674,6 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
         .await
     {
         error!(execution_id, "Failed to mark ruleset published: {e}");
-    }
-
-    // A direct publish created its deployment row up front (status `Dispatched`);
-    // flip that same row to `Success` so studio's poll sees it settle. A governed UI
-    // release has no pre-created row, so insert one.
-    if let Some(deployment_id) = &publish_deployment_id {
-        let _ = state
-            .store
-            .update_deployment_status(deployment_id, DeploymentStatus::Success)
-            .await;
-    } else {
-        let deployment = RulesetDeployment {
-            id: Uuid::new_v4().to_string(),
-            project_id: project_id.clone(),
-            environment_id: env.id.clone(),
-            environment_name: Some(env.name.clone()),
-            ruleset_name: ruleset_name.clone(),
-            version: version.clone(),
-            release_note: release_note.clone(),
-            snapshot: draft.clone(),
-            deployed_at: Utc::now(),
-            deployed_by: Some(deployed_by.clone()),
-            status: DeploymentStatus::Success,
-        };
-        // Don't silently drop this write: a missing Success deployment snapshot
-        // breaks a later rollback-to-this-version (it resolves the snapshot from
-        // the deployment list).
-        if let Err(e) = state.store.create_deployment(&deployment).await {
-            error!(
-                execution_id,
-                "Failed to persist success deployment record: {e}"
-            );
-        }
     }
 
     let entry = RulesetHistoryEntry {
@@ -1801,7 +1804,11 @@ async fn wait_for_next_batch_window(
                                 continue;
                             }
                             Ok(Some(paused_exec))
-                                if paused_exec.status == ReleaseExecutionStatus::Failed =>
+                                if matches!(
+                                    paused_exec.status,
+                                    ReleaseExecutionStatus::Failed
+                                        | ReleaseExecutionStatus::RollbackInProgress
+                                ) =>
                             {
                                 return false;
                             }
@@ -1866,7 +1873,9 @@ async fn wait_for_next_batch_window(
                     )
                     .await;
                 }
-                ReleaseExecutionStatus::Failed => return false,
+                ReleaseExecutionStatus::Failed | ReleaseExecutionStatus::RollbackInProgress => {
+                    return false
+                }
                 _ => {}
             },
             _ => return false,
@@ -2392,13 +2401,28 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
         return;
     }
 
-    let _ = update_release_execution_status_with_history(
+    let deployment = RulesetDeployment {
+        // One execution is rolled back once. The same id is used by
+        // `PlatformStore::backfill_rollback_deployments`.
+        id: execution_id.clone(),
+        project_id: project_id.clone(),
+        environment_id: env.id.clone(),
+        environment_name: Some(env.name.clone()),
+        ruleset_name: ruleset_name.clone(),
+        version: rollback_version.clone(),
+        release_note,
+        snapshot: snapshot.clone(),
+        deployed_at: Utc::now(),
+        // Has to be a user, and the worker is none.
+        deployed_by: None,
+        status: DeploymentStatus::Success,
+    };
+    if let Err(e) = complete_release_execution_with_history(
         &state,
         &release_id,
         &execution_id,
-        None,
-        ReleaseExecutionStatus::Completed,
-        Some(total_batches),
+        total_batches,
+        FinishedDeployment::New(&deployment),
         &actor,
         serde_json::json!({
             "reason": "rollback_completed",
@@ -2406,7 +2430,12 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
             "total_batches": total_batches,
         }),
     )
-    .await;
+    .await
+    {
+        // Still claimable: the next claim finds every instance done and gets here again.
+        error!(execution_id, "Failed to complete rollback: {e}");
+        return;
+    }
     let _ = set_release_request_status_with_history(
         &state,
         &release_id,
@@ -2424,21 +2453,6 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
         .store
         .mark_ruleset_published(&project_id, &ruleset_name, &rollback_version)
         .await;
-
-    let deployment = RulesetDeployment {
-        id: Uuid::new_v4().to_string(),
-        project_id: project_id.clone(),
-        environment_id: env.id.clone(),
-        environment_name: Some(env.name.clone()),
-        ruleset_name: ruleset_name.clone(),
-        version: rollback_version.clone(),
-        release_note,
-        snapshot: snapshot.clone(),
-        deployed_at: Utc::now(),
-        deployed_by: actor.actor_id.clone(),
-        status: DeploymentStatus::Success,
-    };
-    let _ = state.store.create_deployment(&deployment).await;
 
     let entry = RulesetHistoryEntry {
         id: Uuid::new_v4().to_string(),
@@ -2474,16 +2488,10 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
     .await;
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn trigger_auto_rollback(
     state: &AppState,
     execution_id: &str,
-    env: &crate::models::ProjectEnvironment,
-    project_id: &str,
     release_id: &str,
-    ruleset_name: &str,
-    rollback_version: &str,
-    _deployed_by: &str,
 ) -> anyhow::Result<()> {
     let actor = system_history_actor("release_auto_rollback");
     let execution = state
@@ -2496,24 +2504,20 @@ async fn trigger_auto_rollback(
         .get_release_request_by_id(release_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Release request not found"))?;
+    if release.rollback_version().is_none() {
+        info!(
+            execution_id,
+            "No auto-rollback: the environment had no deployment before this release"
+        );
+        return Ok(());
+    }
     let rollback_deployment = state
         .store
-        .list_deployments(project_id, Some(ruleset_name), 50)
+        .find_rollback_deployment(&release, &execution)
         .await?
-        .into_iter()
-        .find(|d| {
-            d.environment_id == env.id
-                && d.version == rollback_version
-                && d.status == DeploymentStatus::Success
-        });
-
-    let Some(_rollback_deployment) = rollback_deployment else {
-        warn!(
-            execution_id,
-            "Auto-rollback: snapshot not found for version {}", rollback_version
-        );
-        return Err(anyhow::anyhow!("Rollback snapshot not found"));
-    };
+        .ok_or_else(|| anyhow::anyhow!("Rollback deployment snapshot not found"))?;
+    let rollback_version = rollback_deployment.version.as_str();
+    info!(execution_id, rollback_version, "Starting auto-rollback");
 
     let _ = append_release_history(
         state,
@@ -2530,6 +2534,34 @@ async fn trigger_auto_rollback(
         }),
     )
     .await;
+    let mut instances = execution.instances.clone();
+    instances.sort_by(|left, right| {
+        left.batch_index
+            .cmp(&right.batch_index)
+            .then_with(|| left.instance_name.cmp(&right.instance_name))
+    });
+    for instance in &instances {
+        let planned_status = if instance.batch_index == 1 {
+            ReleaseInstanceStatus::Pending
+        } else {
+            ReleaseInstanceStatus::WaitingBatch
+        };
+        state
+            .store
+            .update_release_execution_instance_plan(
+                &instance.id,
+                rollback_version,
+                planned_status,
+                None,
+                Some(if instance.batch_index == 1 {
+                    "Queued for immediate rollback"
+                } else {
+                    "Waiting for rollback batch"
+                }),
+            )
+            .await?;
+    }
+
     let _ = set_release_request_status_with_history(
         state,
         release_id,
@@ -2556,35 +2588,6 @@ async fn trigger_auto_rollback(
         }),
     )
     .await;
-
-    let mut instances = execution.instances.clone();
-    instances.sort_by(|left, right| {
-        left.batch_index
-            .cmp(&right.batch_index)
-            .then_with(|| left.instance_name.cmp(&right.instance_name))
-    });
-    for instance in &instances {
-        let planned_status = if instance.batch_index == 1 {
-            ReleaseInstanceStatus::Pending
-        } else {
-            ReleaseInstanceStatus::WaitingBatch
-        };
-        validate_release_instance_transition(&instance.status, &planned_status)?;
-        state
-            .store
-            .update_release_execution_instance_plan(
-                &instance.id,
-                rollback_version,
-                planned_status,
-                None,
-                Some(if instance.batch_index == 1 {
-                    "Queued for immediate rollback"
-                } else {
-                    "Waiting for rollback batch"
-                }),
-            )
-            .await?;
-    }
 
     let _ = state
         .store
@@ -2738,15 +2741,9 @@ pub async fn rollback_release_execution(
     )
     .map_err(|err| PlatformError::conflict(err.to_string()))?;
 
-    let rollback_version = release
-        .version_diff
-        .rollback_version
-        .clone()
-        .or_else(|| release.rollback_version.clone())
-        .ok_or_else(|| PlatformError::bad_request("Release request has no rollback version"))?;
-    if release.version_diff.from_version.as_deref() != Some(rollback_version.as_str()) {
-        return Err(PlatformError::conflict(
-            "Cross-version rollback requires an approved release request",
+    if release.rollback_version().is_none() {
+        return Err(PlatformError::bad_request(
+            "Release request has no rollback version",
         ));
     }
 
@@ -2757,18 +2754,13 @@ pub async fn rollback_release_execution(
         .map_err(PlatformError::Internal)?
         .ok_or_else(|| PlatformError::not_found("Environment not found"))?;
 
-    let _rollback_deployment = state
+    let rollback_version = state
         .store
-        .list_deployments(&project_id, Some(&release.ruleset_name), 50)
+        .find_rollback_deployment(&release, &execution)
         .await
         .map_err(PlatformError::Internal)?
-        .into_iter()
-        .find(|deployment| {
-            deployment.environment_id == release.environment_id
-                && deployment.version == rollback_version
-                && deployment.status == DeploymentStatus::Success
-        })
-        .ok_or_else(|| PlatformError::not_found("Rollback deployment snapshot not found"))?;
+        .ok_or_else(|| PlatformError::not_found("Rollback deployment snapshot not found"))?
+        .version;
     let executor = state
         .store
         .get_user(&claims.sub)
@@ -2793,6 +2785,57 @@ pub async fn rollback_release_execution(
     )
     .await
     .map_err(PlatformError::Internal)?;
+    // Queue the instances first: the worker picks the rollback up as soon as the status
+    // below says so, and skips instances that still count as done. Whatever state an
+    // instance is in, it has to go back.
+    let mut instances = execution.instances.clone();
+    instances.sort_by(|left, right| {
+        left.batch_index
+            .cmp(&right.batch_index)
+            .then_with(|| left.instance_name.cmp(&right.instance_name))
+    });
+    for instance in &instances {
+        let planned_status = if instance.batch_index == 1 {
+            ReleaseInstanceStatus::Pending
+        } else {
+            ReleaseInstanceStatus::WaitingBatch
+        };
+        state
+            .store
+            .update_release_execution_instance_plan(
+                &instance.id,
+                &rollback_version,
+                planned_status.clone(),
+                None,
+                Some(if instance.batch_index == 1 {
+                    "Queued for immediate rollback"
+                } else {
+                    "Waiting for rollback batch"
+                }),
+            )
+            .await
+            .map_err(PlatformError::Internal)?;
+        append_release_history(
+            &state,
+            &release.id,
+            Some(&execution.id),
+            Some(&instance.id),
+            ReleaseHistoryScope::Instance,
+            "instance_rollback_queued",
+            &actor,
+            Some(instance.status.to_string()),
+            Some(planned_status.to_string()),
+            serde_json::json!({
+                "instance_name": instance.instance_name,
+                "target_instance_id": instance.instance_id,
+                "batch_index": instance.batch_index,
+                "rollback_version": rollback_version,
+            }),
+        )
+        .await
+        .map_err(PlatformError::Internal)?;
+    }
+
     set_release_request_status_with_history(
         &state,
         &release.id,
@@ -2840,56 +2883,6 @@ pub async fn rollback_release_execution(
         .store
         .set_release_execution_next_batch_at(&execution.id, None)
         .await;
-
-    let mut instances = execution.instances.clone();
-    instances.sort_by(|left, right| {
-        left.batch_index
-            .cmp(&right.batch_index)
-            .then_with(|| left.instance_name.cmp(&right.instance_name))
-    });
-    for instance in &instances {
-        let planned_status = if instance.batch_index == 1 {
-            ReleaseInstanceStatus::Pending
-        } else {
-            ReleaseInstanceStatus::WaitingBatch
-        };
-        validate_release_instance_transition(&instance.status, &planned_status)
-            .map_err(PlatformError::Internal)?;
-        state
-            .store
-            .update_release_execution_instance_plan(
-                &instance.id,
-                &rollback_version,
-                planned_status.clone(),
-                None,
-                Some(if instance.batch_index == 1 {
-                    "Queued for immediate rollback"
-                } else {
-                    "Waiting for rollback batch"
-                }),
-            )
-            .await
-            .map_err(PlatformError::Internal)?;
-        append_release_history(
-            &state,
-            &release.id,
-            Some(&execution.id),
-            Some(&instance.id),
-            ReleaseHistoryScope::Instance,
-            "instance_rollback_queued",
-            &actor,
-            Some(instance.status.to_string()),
-            Some(planned_status.to_string()),
-            serde_json::json!({
-                "instance_name": instance.instance_name,
-                "target_instance_id": instance.instance_id,
-                "batch_index": instance.batch_index,
-                "rollback_version": rollback_version,
-            }),
-        )
-        .await
-        .map_err(PlatformError::Internal)?;
-    }
 
     let _ = state
         .store

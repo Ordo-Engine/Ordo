@@ -188,29 +188,17 @@ pub async fn create_release_request(
             "Release request version must match the draft ruleset version",
         ));
     }
-    let environment_baseline = load_release_environment_baseline(
-        &state,
-        &project_id,
-        &req.ruleset_name,
-        &req.environment_id,
-    )
-    .await?;
-    let current_version = environment_baseline
+    // What the release replaces is what this environment runs. A version that only runs
+    // in another environment is neither what the change looks like here nor something
+    // to roll back to.
+    let baseline = state
+        .store
+        .find_live_deployment(&project_id, &req.ruleset_name, &req.environment_id)
+        .await
+        .map_err(PlatformError::Internal)?;
+    let current_version = baseline
         .as_ref()
-        .map(|deployment| deployment.version.clone())
-        .or_else(|| draft.meta.published_version.clone());
-    let baseline_snapshot = if let Some(deployment) = environment_baseline.as_ref() {
-        Some(deployment.snapshot.clone())
-    } else {
-        load_release_baseline_snapshot(
-            &state,
-            &org_id,
-            &project_id,
-            &req.ruleset_name,
-            current_version.as_deref(),
-        )
-        .await?
-    };
+        .map(|deployment| deployment.version.clone());
     // Inline sub-rule assets before storing the snapshot so the snapshot is self-contained.
     let inlined =
         inline_sub_rules_with_manifest(&state, &org_id, &project_id, draft.draft.clone()).await?;
@@ -238,7 +226,7 @@ pub async fn create_release_request(
         changed: current_version.as_deref() != Some(draft_version.as_str()),
     };
     let content_diff = build_release_content_diff(
-        baseline_snapshot.as_ref(),
+        baseline.as_ref().map(|deployment| &deployment.snapshot),
         &target_snapshot,
         current_version.as_deref(),
     );
@@ -272,6 +260,8 @@ pub async fn create_release_request(
         target_ruleset_snapshot: Some(target_snapshot.clone()),
         sub_rule_dependencies: inlined.dependencies.clone(),
         publish_deployment_id: None,
+        // Known once the release starts.
+        rollback_deployment_id: None,
     };
 
     let mut create_req = req;
@@ -474,49 +464,4 @@ pub async fn list_release_request_history(
         .map_err(PlatformError::Internal)?;
 
     Ok(Json(history))
-}
-
-pub(super) async fn load_release_baseline_snapshot(
-    state: &AppState,
-    org_id: &str,
-    project_id: &str,
-    ruleset_name: &str,
-    current_version: Option<&str>,
-) -> ApiResult<Option<JsonValue>> {
-    let history = state
-        .store
-        .get_ruleset_history(org_id, project_id, ruleset_name)
-        .await
-        .map_err(PlatformError::Internal)?;
-
-    let matching = history.iter().rev().find(|entry| {
-        entry.source == RulesetHistorySource::Publish
-            && extract_ruleset_version(&entry.snapshot) == current_version
-    });
-    let latest_publish = history
-        .iter()
-        .rev()
-        .find(|entry| entry.source == RulesetHistorySource::Publish);
-
-    Ok(matching
-        .or(latest_publish)
-        .map(|entry| entry.snapshot.clone()))
-}
-
-async fn load_release_environment_baseline(
-    state: &AppState,
-    project_id: &str,
-    ruleset_name: &str,
-    environment_id: &str,
-) -> ApiResult<Option<RulesetDeployment>> {
-    let deployments = state
-        .store
-        .list_deployments(project_id, Some(ruleset_name), 100)
-        .await
-        .map_err(PlatformError::Internal)?;
-
-    Ok(deployments.into_iter().find(|deployment| {
-        deployment.environment_id == environment_id
-            && deployment.status == DeploymentStatus::Success
-    }))
 }

@@ -17,7 +17,7 @@ use crate::models::{
 };
 use anyhow::Result;
 use serde_json::Value as JsonValue;
-use sqlx::{PgPool, Row};
+use sqlx::{PgExecutor, PgPool, Row};
 
 /// Raised by [`PlatformStore::save_draft_ruleset`] when a draft save would
 /// silently overwrite a published version in place. Shared — not
@@ -52,7 +52,7 @@ use self::codec::*;
 pub use self::execution_metrics::ExecutionSnapshot;
 use self::rows::*;
 
-pub use self::releases::NewReleaseHistory;
+pub use self::releases::{FinishedDeployment, NewReleaseHistory, RolloutConflict};
 
 #[derive(Clone)]
 pub struct PlatformStore {

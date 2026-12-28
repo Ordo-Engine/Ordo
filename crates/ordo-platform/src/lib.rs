@@ -119,6 +119,14 @@ pub async fn bootstrap_platform_store(store: &Arc<PlatformStore>) -> anyhow::Res
         tracing::warn!("notify_unnotified_release_approvers failed: {}", e);
     }
 
+    match store.backfill_rollback_deployments().await {
+        Ok(n) if n > 0 => {
+            tracing::warn!(count = n, "Added missing deployment records of rollbacks")
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!("backfill_rollback_deployments: {}", e),
+    }
+
     match store.fail_stuck_queued_deployments().await {
         Ok(n) if n > 0 => tracing::warn!(
             count = n,
@@ -227,9 +235,13 @@ pub async fn build_app_state(
     );
 
     let (nats_client, sync_publisher) = if let Some(nats_url) = config.nats_url.as_deref() {
-        let nats_client = sync::connect_client(nats_url)
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to connect to NATS at {}: {}", nats_url, e))?;
+        let nats_client = sync::connect_client(nats_url).await.map_err(|e| {
+            anyhow::anyhow!(
+                "Failed to connect to NATS at {}: {}",
+                sync::display_url(nats_url),
+                e
+            )
+        })?;
         let jetstream = async_nats::jetstream::new(nats_client.clone());
         sync::ensure_stream(&jetstream, &config.nats_subject_prefix)
             .await

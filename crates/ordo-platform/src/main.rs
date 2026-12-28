@@ -22,7 +22,8 @@ use ordo_platform::{
     config::PlatformConfig, connect_platform_store, contract, environment, github, i18n,
     init_tracing, member, metrics, middleware::require_auth, notification, org, project, proxy,
     publish_existing_tenants, release, ruleset_draft, ruleset_history, server_registry,
-    start_server_registry_maintenance, sub_org_member, sub_rules, templates_api, testing, AppState,
+    start_server_registry_maintenance, sub_org_member, sub_rules, sync, templates_api, testing,
+    AppState,
 };
 
 #[tokio::main]
@@ -37,10 +38,10 @@ async fn main() -> anyhow::Result<()> {
 
     info!("Starting ordo-platform on {}", config.listen_addr);
     info!("Engine URL: {}", config.engine_url);
-    if config.nats_enabled() {
+    if let Some(nats_url) = config.nats_url.as_deref() {
         info!(
             "NATS sync enabled (url={}, prefix={})",
-            config.nats_url.as_deref().unwrap_or(""),
+            sync::display_url(nats_url),
             config.nats_subject_prefix
         );
     }

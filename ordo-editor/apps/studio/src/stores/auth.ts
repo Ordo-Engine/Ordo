@@ -9,6 +9,9 @@ export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(localStorage.getItem(TOKEN_KEY));
   const user = ref<UserInfo | null>(null);
 
+  /** Who was signed in before, to tell the same person coming back from somebody else. */
+  const lastUserId = ref<string | null>(null);
+
   const isLoggedIn = computed(() => !!token.value);
 
   function setToken(t: string) {
@@ -17,6 +20,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function clearAuth() {
+    lastUserId.value = user.value?.id ?? null;
     token.value = null;
     user.value = null;
     localStorage.removeItem(TOKEN_KEY);
@@ -62,6 +66,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     token,
     user,
+    lastUserId,
     isLoggedIn,
     login,
     register,

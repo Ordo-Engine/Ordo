@@ -190,7 +190,6 @@ export default {
     settingsSubtitle: '管理你的个人偏好、语言和界面外观。',
     serversSubtitle: '查看已注册 server，并在页面内直接检查健康状态和指标。',
     searchPlaceholder: '搜索项目、页面或操作',
-    searchShortcut: 'Ctrl K',
     commandTitle: '搜索与跳转',
     noResults: '没有匹配结果',
     switchProject: '切换项目',

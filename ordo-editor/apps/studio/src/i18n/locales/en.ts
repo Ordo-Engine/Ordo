@@ -194,7 +194,6 @@ export default {
     serversSubtitle:
       'Inspect registered servers, check availability, and review health and metrics inline.',
     searchPlaceholder: 'Search projects, pages, or actions',
-    searchShortcut: 'Ctrl K',
     commandTitle: 'Search and Jump',
     noResults: 'No matching results',
     switchProject: 'Switch Project',

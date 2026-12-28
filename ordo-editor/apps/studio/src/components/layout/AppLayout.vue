@@ -470,6 +470,9 @@ function cycleLocale() {
   setLocale(locales[(index + 1) % locales.length]);
 }
 
+// The palette listens to both keys; this is the one people expect on their system.
+const SEARCH_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+
 function triggerGlobalCommandPalette() {
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
 }
@@ -557,7 +560,7 @@ async function handleCreateOrg() {
           <button class="command-trigger" @click="triggerGlobalCommandPalette">
             <t-icon name="search" />
             <span>{{ t('workbench.search') }}</span>
-            <kbd>{{ t('shell.searchShortcut') }}</kbd>
+            <kbd>{{ SEARCH_SHORTCUT }}</kbd>
           </button>
 
           <!-- Org switcher -->

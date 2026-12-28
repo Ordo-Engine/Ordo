@@ -1,433 +1,482 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useRouter, useRoute } from 'vue-router';
-import { useProjectStore } from '@/stores/project';
-import { useOrgStore } from '@/stores/org';
+import { useRoute, useRouter } from 'vue-router';
+import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next';
+import { rulesetDraftApi, rulesetHistoryApi, unlessForbidden } from '@/api/platform-client';
+import type { RulesetDeployment } from '@/api/types';
+import LoadFailed from '@/components/release/LoadFailed.vue';
+import RulesetDiffView from '@/components/release/RulesetDiffView.vue';
 import { useAuthStore } from '@/stores/auth';
-import { rulesetHistoryApi } from '@/api/platform-client';
-import { buildCheckpointVersionEntries, extractRulesetVersion } from '@/utils/ruleset-version';
-import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next';
-import type { RulesetHistoryEntry } from '@/api/types';
+import { useOrgStore } from '@/stores/org';
+import { useProjectStore } from '@/stores/project';
+import { formatDateTime } from '@/utils/date';
+import { historyActionText } from '@/utils/history-action';
+import { DEPLOYMENT_LIMIT, liveDeployments } from '@/utils/release-baseline';
+import { normalizeRuleset } from '@/utils/ruleset';
+import { diffRulesets } from '@/utils/ruleset-diff';
+import {
+  buildCheckpointVersionEntries,
+  stripVersionSuffix,
+  type CheckpointVersionEntry,
+} from '@/utils/ruleset-version';
+
+/** `seq` counts from the oldest version kept, as history entries name them. */
+type Version = CheckpointVersionEntry & { seq: number };
 
 const projectStore = useProjectStore();
 const orgStore = useOrgStore();
 const auth = useAuthStore();
 const { t, locale } = useI18n();
-const router = useRouter();
 const route = useRoute();
-const orgId = computed(() => route.params.orgId as string);
+const router = useRouter();
 
+const rulesNav = ref<HTMLElement | null>(null);
 const canAdmin = computed(() => (auth.user ? orgStore.canAdmin(auth.user.id) : false));
 
-const selectedRuleset = ref<string | null>(null);
-const versionData = ref<{
-  name: string;
-  current_version: string;
-  current_display_version: string;
-  versions: Array<{
-    seq: number;
-    version: string;
-    display_version: string;
-    created_at: string;
-    entry: RulesetHistoryEntry;
-  }>;
-} | null>(null);
-const historyEntries = ref<RulesetHistoryEntry[]>([]);
+const selected = ref<string | null>(null);
+const versions = ref<Version[]>([]);
+const deployments = ref<RulesetDeployment[]>([]);
 const loading = ref(false);
-const rollingBack = ref<number | null>(null);
+const loadError = ref<string | null>(null);
+const restoring = ref(false);
+const from = ref<string | null>(null);
+const to = ref<string | null>(null);
 
-async function loadVersions(name: string) {
-  if (!auth.token || !projectStore.currentProject) return;
+const byId = (id: string | null) => versions.value.find((v) => v.entry.id === id) ?? null;
+const older = computed(() => byId(from.value));
+const newer = computed(() => byId(to.value));
+
+/** Which environments run a version now, on the entry that released it last. */
+const liveIn = computed(() => {
+  const result = new Map<string, string[]>();
+  for (const item of liveDeployments(deployments.value)) {
+    const entry = versions.value.find(
+      (v) => v.entry.source === 'publish' && v.version === stripVersionSuffix(item.version)
+    )?.entry;
+    if (!entry) continue;
+    const name = item.environment_name ?? '';
+    result.set(entry.id, [...(result.get(entry.id) ?? []), name].filter(Boolean));
+  }
+  return result;
+});
+
+const diff = computed(() => {
+  const name = selected.value;
+  if (!name || !older.value || !newer.value) return null;
+  return diffRulesets(
+    normalizeRuleset(older.value.entry.snapshot, name),
+    normalizeRuleset(newer.value.entry.snapshot, name)
+  );
+});
+
+function what({ entry }: Version) {
+  return entry.source === 'publish'
+    ? historyActionText(t, entry.action)
+    : t(`workbench.source.${entry.source}`);
+}
+
+// Rollbacks are recorded under the worker's own name, not a person's.
+function who({ entry }: Version) {
+  const name = entry.author_display_name;
+  return !name || name === 'release_worker' ? t('releaseCenter.systemActor') : name;
+}
+
+async function load(name: string) {
+  const project = projectStore.currentProject;
+  const org = orgStore.currentOrg;
+  if (!auth.token || !project || !org) return;
   loading.value = true;
+  loadError.value = null;
+  versions.value = [];
   try {
-    const history = await rulesetHistoryApi.list(auth.token, projectStore.currentProject.id, name);
-    historyEntries.value = history.entries;
-    const checkpoints = buildCheckpointVersionEntries(history.entries);
-    const meta = projectStore.draftMetas.find((entry) => entry.name === name) ?? null;
-    const currentVersion =
-      meta?.draft_version ?? extractRulesetVersion(history.entries[0]?.snapshot);
-    const currentDisplayVersion =
-      checkpoints.find((item) => item.version === currentVersion)?.display_version ??
-      currentVersion;
-    versionData.value = {
-      name,
-      current_version: currentVersion,
-      current_display_version: currentDisplayVersion,
-      versions: checkpoints.map((item, index) => ({
-        seq: checkpoints.length - index,
-        version: item.version,
-        display_version: item.display_version,
-        created_at: item.entry.created_at,
-        entry: item.entry,
-      })),
-    };
+    const [history, deployed] = await Promise.all([
+      rulesetHistoryApi.list(auth.token, project.id, name),
+      unlessForbidden(
+        rulesetDraftApi.listDeployments(auth.token, org.id, project.id, name, DEPLOYMENT_LIMIT)
+      ),
+    ]);
+    // Another ruleset was picked in the meantime.
+    if (selected.value !== name) return;
+    const entries = buildCheckpointVersionEntries(history.entries);
+    versions.value = entries.map((item, index) => ({ ...item, seq: entries.length - index }));
+    deployments.value = deployed ?? [];
+
+    const query = route.query.rule === name ? route.query : {};
+    const known = (id: unknown) => (typeof id === 'string' && byId(id) ? id : null);
+    // Start with the question people come with: what differs from what is live?
+    to.value = known(query.to) ?? versions.value[0]?.entry.id ?? null;
+    const live = versions.value.find((v) => liveIn.value.has(v.entry.id))?.entry.id;
+    from.value =
+      known(query.from) ?? (live && live !== to.value ? live : versions.value[1]?.entry.id) ?? null;
   } catch (e: any) {
-    MessagePlugin.error(e.message || t('versions.loadFailed'));
-    versionData.value = null;
-    historyEntries.value = [];
+    if (selected.value === name) loadError.value = e.message || t('versions.loadFailed');
   } finally {
-    loading.value = false;
+    if (selected.value === name) loading.value = false;
   }
 }
 
-watch(selectedRuleset, (name) => {
-  if (name) loadVersions(name);
-  else versionData.value = null;
-});
-
-// Auto-select first ruleset
+// The rule named in the address, else the one open in the editor, else the first.
 watch(
   () => projectStore.rulesets,
   (list) => {
-    if (list.length > 0 && !selectedRuleset.value) {
-      selectedRuleset.value = list[0].name;
-    }
+    if (list.some((item) => item.name === selected.value)) return;
+    const find = (name: unknown) => list.find((item) => item.name === name);
+    selected.value =
+      (find(route.query.rule) ?? find(projectStore.activeTabName) ?? list[0])?.name ?? null;
+  },
+  { immediate: true }
+);
+watch(
+  selected,
+  (name) => {
+    from.value = to.value = null;
+    if (name) void load(name);
+    else versions.value = [];
   },
   { immediate: true }
 );
 
-function handleRollback(seq: number) {
-  if (!selectedRuleset.value) return;
-  const name = selectedRuleset.value;
-  const dlg = DialogPlugin.confirm({
-    header: t('versions.rollbackDialog'),
-    body: t('versions.rollbackConfirm', { name, seq }),
-    confirmBtn: { content: t('versions.rollbackConfirmBtn'), theme: 'warning' },
-    cancelBtn: t('versions.rollbackCancel'),
+// On a narrow screen the rules are one scrolling row.
+watch([selected, rulesNav], async () => {
+  await nextTick();
+  rulesNav.value
+    ?.querySelector('[aria-current="true"]')
+    ?.scrollIntoView({ block: 'nearest', inline: 'center' });
+});
+
+// A reload or a shared link shows the same comparison.
+watch([from, to], () => {
+  if (!selected.value || !from.value || !to.value || route.name !== 'versions') return;
+  void router.replace({ query: { rule: selected.value, from: from.value, to: to.value } });
+});
+
+function confirmRestore(target: Version) {
+  const name = selected.value!;
+  const dialog = DialogPlugin.confirm({
+    header: t('workbench.restoreTitle'),
+    body: t('workbench.restoreBody', { name, version: target.display_version }),
+    confirmBtn: t('workbench.restoreTitle'),
+    cancelBtn: t('common.cancel'),
     onConfirm: async () => {
-      if (!auth.token || !projectStore.currentProject) return;
-      rollingBack.value = seq;
-      try {
-        const target = versionData.value?.versions.find((item) => item.seq === seq)?.entry;
-        if (!target) throw new Error('Version not found');
-        // Only a restore that was saved gets a history entry.
-        const restored = await projectStore.restoreDraft(name, target.snapshot);
-        if (restored.conflict) throw new Error(t('versions.rollbackFailed'));
-        await rulesetHistoryApi
-          .append(auth.token, projectStore.currentProject.id, name, [
-            {
-              id: crypto.randomUUID(),
-              action: `restore version #${seq}`,
-              source: 'restore',
-              snapshot: restored.ruleset,
-            },
-          ])
-          // The draft is restored either way.
-          .catch((error) => console.error('[history] failed to record a restore:', error));
-        dlg.hide();
-        MessagePlugin.success(
-          t('versions.rollbackSuccess', { seq, version: restored.ruleset.config.version })
-        );
-        await projectStore.fetchRulesets();
-        await loadVersions(name);
-      } catch (e: any) {
-        MessagePlugin.error(e.message || t('versions.rollbackFailed'));
-      } finally {
-        rollingBack.value = null;
-      }
+      dialog.hide();
+      await restore(name, target);
     },
   });
 }
 
-function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleString(
-    locale.value === 'zh-TW' ? 'zh-TW' : locale.value === 'zh-CN' ? 'zh-CN' : 'en-US',
-    {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }
-  );
+async function restore(name: string, target: Version) {
+  const project = projectStore.currentProject;
+  if (!auth.token || !project) return;
+  restoring.value = true;
+  try {
+    // Only a restore that was saved gets a history entry.
+    const restored = await projectStore.restoreDraft(name, target.entry.snapshot);
+    if (restored.conflict) throw new Error(t('versions.rollbackFailed'));
+    await rulesetHistoryApi
+      .append(auth.token, project.id, name, [
+        {
+          id: crypto.randomUUID(),
+          action: `restore version #${target.seq}`,
+          source: 'restore',
+          snapshot: restored.ruleset,
+        },
+      ])
+      // The draft is restored either way.
+      .catch((error) => console.error('[history] failed to record a restore:', error));
+    MessagePlugin.success(
+      t('versions.rollbackSuccess', { seq: target.seq, version: restored.ruleset.config.version })
+    );
+    await projectStore.fetchRulesets();
+    // The address still names the versions compared before.
+    await router.replace({ query: {} });
+    if (selected.value === name) await load(name);
+  } catch (e: any) {
+    MessagePlugin.error(e.message || t('versions.rollbackFailed'));
+  } finally {
+    restoring.value = false;
+  }
 }
 </script>
 
 <template>
-  <div class="version-view">
-    <t-breadcrumb class="asset-breadcrumb">
-      <t-breadcrumb-item @click="router.push('/dashboard')">{{
-        t('breadcrumb.home')
-      }}</t-breadcrumb-item>
-      <t-breadcrumb-item @click="router.push(`/orgs/${orgId}/projects`)">{{
-        t('breadcrumb.projects')
-      }}</t-breadcrumb-item>
-      <t-breadcrumb-item>{{ t('projectNav.versions') }}</t-breadcrumb-item>
-    </t-breadcrumb>
-    <div class="asset-header">
-      <div class="asset-header__info">
-        <h2 class="asset-header__title">{{ t('versions.title') }}</h2>
-        <p class="asset-header__desc">{{ t('versions.desc') }}</p>
-      </div>
-    </div>
+  <div class="versions">
+    <nav ref="rulesNav" class="versions__rules" :aria-label="t('versions.rulesets')">
+      <button
+        v-for="item in projectStore.rulesets"
+        :key="item.name"
+        type="button"
+        class="versions__rule"
+        :aria-current="item.name === selected"
+        @click="selected = item.name"
+      >
+        <span>{{ item.name }}</span>
+        <code>{{ item.version }}</code>
+      </button>
+      <p v-if="!projectStore.rulesets.length">
+        {{ projectStore.rulesetsError ?? t('versions.noRulesets') }}
+      </p>
+    </nav>
 
-    <div class="version-body">
-      <!-- Left: ruleset selector -->
-      <div class="version-selector">
-        <div class="version-selector__title">{{ t('versions.rulesets') }}</div>
-        <div v-if="projectStore.rulesets.length === 0" class="asset-empty">
-          <p>{{ t('versions.noRulesets') }}</p>
+    <section class="versions__list" :aria-label="t('versions.title')">
+      <div v-if="loading" class="versions__loading"><t-loading size="small" /></div>
+      <LoadFailed v-else-if="loadError" :message="loadError" @retry="load(selected!)" />
+      <p v-else-if="!versions.length">{{ selected ? t('versions.noVersions') : '' }}</p>
+      <template v-else>
+        <div class="versions__legend" aria-hidden="true">
+          <span>{{ t('workbench.compareFrom') }}</span>
+          <span>{{ t('workbench.compareTo') }}</span>
         </div>
-        <div
-          v-for="rs in projectStore.rulesets"
-          :key="rs.name"
-          class="ruleset-item"
-          :class="{ 'is-active': rs.name === selectedRuleset }"
-          @click="selectedRuleset = rs.name"
+        <article
+          v-for="v in versions"
+          :key="v.entry.id"
+          :class="{ 'is-picked': v.entry.id === from || v.entry.id === to }"
         >
-          <t-icon name="file-code" size="13px" style="opacity: 0.6; flex-shrink: 0" />
-          <span class="ruleset-item__name">{{ rs.name }}</span>
-          <span class="ruleset-item__version">v{{ rs.version }}</span>
-        </div>
-      </div>
-
-      <!-- Right: version timeline -->
-      <div class="version-timeline">
-        <div v-if="!selectedRuleset" class="version-placeholder">
-          <t-icon name="history" size="36px" style="opacity: 0.15" />
-          <p>{{ t('versions.placeholder') }}</p>
-        </div>
-
-        <div v-else-if="loading" class="asset-loading">
-          <t-loading />
-        </div>
-
-        <template v-else-if="versionData">
-          <div class="version-timeline__header">
-            <span class="version-timeline__name">{{ versionData.name }}</span>
-            <t-tag size="small" theme="primary" variant="light">
-              {{ t('versions.current') }} {{ versionData.current_display_version }}
-            </t-tag>
-            <t-button size="small" variant="outline" @click="loadVersions(selectedRuleset!)">
-              <t-icon name="refresh" />
-            </t-button>
+          <input
+            v-model="from"
+            type="radio"
+            name="from"
+            :value="v.entry.id"
+            :aria-label="`${t('workbench.compareFrom')} ${v.display_version}`"
+          />
+          <input
+            v-model="to"
+            type="radio"
+            name="to"
+            :value="v.entry.id"
+            :aria-label="`${t('workbench.compareTo')} ${v.display_version}`"
+          />
+          <div>
+            <b>{{ v.display_version }}</b>
+            <em v-if="liveIn.has(v.entry.id)">
+              {{ [t('workbench.live'), ...liveIn.get(v.entry.id)!].join(' · ') }}
+            </em>
+            <p>{{ what(v) }}</p>
+            <p>{{ who(v) }} · {{ formatDateTime(v.entry.created_at, locale) }}</p>
           </div>
+        </article>
+      </template>
+    </section>
 
-          <div v-if="versionData.versions.length === 0" class="asset-empty">
-            <p>{{ t('versions.noVersions') }}</p>
-          </div>
-
-          <div class="version-list">
-            <div
-              v-for="v in versionData.versions"
-              :key="v.seq"
-              class="version-entry"
-              :class="{ 'is-current': v.display_version === versionData.current_display_version }"
-            >
-              <div class="version-entry__seq">#{{ v.seq }}</div>
-              <div class="version-entry__body">
-                <div class="version-entry__version">v{{ v.display_version }}</div>
-                <div class="version-entry__time">{{ formatDate(v.created_at) }}</div>
-              </div>
-              <div class="version-entry__actions">
-                <t-tag
-                  v-if="v.display_version === versionData.current_display_version"
-                  size="small"
-                  theme="success"
-                  variant="light"
-                  >{{ t('versions.currentTag') }}</t-tag
-                >
-                <t-button
-                  v-else-if="canAdmin"
-                  size="small"
-                  variant="outline"
-                  theme="warning"
-                  :loading="rollingBack === v.seq"
-                  @click="handleRollback(v.seq)"
-                >
-                  {{ t('versions.rollbackBtn') }}
-                </t-button>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <div v-else class="asset-empty">
-          <p>{{ t('versions.loadError') }}</p>
-        </div>
-      </div>
-    </div>
+    <section class="versions__diff">
+      <template v-if="diff && older && newer">
+        <header>
+          <h1>
+            <code>{{ older.display_version }}</code> → <code>{{ newer.display_version }}</code>
+          </h1>
+          <t-button
+            v-if="canAdmin"
+            variant="outline"
+            :loading="restoring"
+            @click="confirmRestore(older)"
+          >
+            {{ t('workbench.restoreDraft', { version: older.display_version }) }}
+          </t-button>
+        </header>
+        <RulesetDiffView :diff="diff" />
+      </template>
+      <p v-else-if="versions.length">{{ t('workbench.pickTwo') }}</p>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.version-view {
-  padding: 20px 24px;
+.versions {
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  display: grid;
+  grid-template-columns: 208px 300px minmax(0, 1fr);
+  font-size: 13px;
+  background: var(--ordo-bg-app);
 }
 
-.asset-header {
-  flex-shrink: 0;
-  margin-bottom: 16px;
+.versions > * {
+  min-height: 0;
+  overflow: auto;
 }
 
-.asset-header__title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ordo-text-primary);
-  margin: 0 0 4px;
-}
-
-.asset-header__desc {
-  font-size: 12px;
-  color: var(--ordo-text-secondary);
+.versions p {
   margin: 0;
 }
 
-.version-body {
-  flex: 1;
-  display: flex;
-  gap: 16px;
-  overflow: hidden;
-}
-
-.version-selector {
-  width: 220px;
-  flex-shrink: 0;
-  border: 1px solid var(--ordo-border-color);
-  border-radius: var(--ordo-radius-md);
-  overflow-y: auto;
-}
-
-.version-selector__title {
-  padding: 8px 12px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--ordo-text-tertiary);
-  border-bottom: 1px solid var(--ordo-border-light);
-}
-
-.ruleset-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  cursor: pointer;
-  border-bottom: 1px solid var(--ordo-border-light);
-}
-
-.ruleset-item:hover {
-  background: var(--ordo-hover-bg);
-}
-.ruleset-item.is-active {
-  background: var(--ordo-active-bg);
-}
-
-.ruleset-item__name {
-  flex: 1;
-  font-size: 12px;
+.versions code {
   font-family: var(--ordo-font-mono);
+}
+
+.versions__rules,
+.versions__list {
+  border-right: 1px solid var(--ordo-border-color);
+}
+
+.versions__list {
+  background: var(--ordo-bg-panel);
+}
+
+.versions__rules {
+  padding: 6px 0;
+}
+
+.versions__rule {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: none;
   color: var(--ordo-text-primary);
+  font: 12px var(--ordo-font-mono);
+  text-align: left;
+  cursor: pointer;
+}
+
+.versions__rule span {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.ruleset-item__version {
-  font-size: 10px;
-  color: var(--ordo-text-tertiary);
-  font-family: var(--ordo-font-mono);
+.versions__rule code {
+  color: var(--ordo-text-secondary);
 }
 
-.version-timeline {
-  background: var(--ordo-bg-panel);
-  flex: 1;
-  border: 1px solid var(--ordo-border-color);
-  border-radius: var(--ordo-radius-md);
-  overflow-y: auto;
-  padding: 16px;
+.versions__rule:hover {
+  background: var(--ordo-hover-bg);
 }
 
-.version-timeline__header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
+.versions__rule:focus-visible {
+  outline: 2px solid var(--ordo-accent);
+  outline-offset: -2px;
 }
 
-.version-timeline__name {
-  font-family: var(--ordo-font-mono);
-  font-size: 14px;
+.versions__rule[aria-current='true'] {
+  background: var(--ordo-bg-pressed);
   font-weight: 600;
-  color: var(--ordo-text-primary);
-  flex: 1;
+  box-shadow: inset 2px 0 0 var(--ordo-accent);
 }
 
-.version-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+.versions__legend {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 12px;
+  display: grid;
+  grid-template-columns: 24px 24px;
+  gap: 6px;
+  background: var(--ordo-bg-toolbar);
+  border-bottom: 1px solid var(--ordo-border-light);
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--ordo-text-secondary);
 }
 
-.version-entry {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 0;
+.versions__list article {
+  padding: 8px 12px;
+  display: grid;
+  grid-template-columns: 24px 24px minmax(0, 1fr);
+  column-gap: 6px;
   border-bottom: 1px solid var(--ordo-border-light);
 }
 
-.version-entry.is-current {
-  background: var(--ordo-active-bg);
-  margin: 0 -16px;
-  padding: 10px 16px;
+.versions__list article.is-picked {
+  background: var(--ordo-bg-row-open);
 }
 
-.version-entry__seq {
-  width: 36px;
-  font-size: 11px;
-  font-family: var(--ordo-font-mono);
-  color: var(--ordo-text-tertiary);
-  text-align: right;
+.versions__list input {
+  width: 16px;
+  height: 16px;
+  margin: 1px auto 0;
+  accent-color: var(--ordo-accent);
+  cursor: pointer;
 }
 
-.version-entry__body {
-  flex: 1;
+.versions__list b {
+  font: 600 13px var(--ordo-font-mono);
 }
 
-.version-entry__version {
-  font-size: 13px;
-  font-family: var(--ordo-font-mono);
-  color: var(--ordo-text-primary);
+.versions__list em {
+  margin-left: 8px;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ordo-success);
 }
 
-.version-entry__time {
-  font-size: 11px;
-  color: var(--ordo-text-tertiary);
-  margin-top: 2px;
+.versions__list article p {
+  font-size: 12px;
+  color: var(--ordo-text-secondary);
+  overflow-wrap: anywhere;
 }
 
-.version-entry__actions {
-  flex-shrink: 0;
+.versions > * > p,
+.versions__loading {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--ordo-text-secondary);
 }
 
-.version-placeholder {
-  height: 100%;
+.versions__diff header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: 44px;
+  padding: 6px 16px;
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--ordo-text-tertiary);
-  font-size: 13px;
+  justify-content: space-between;
+  gap: 6px 12px;
+  background: var(--ordo-bg-panel);
+  border-bottom: 1px solid var(--ordo-border-color);
 }
 
-.asset-loading,
-.asset-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 120px;
-  color: var(--ordo-text-tertiary);
-  font-size: 13px;
+.versions__diff h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.versions__diff h1 code {
+  font-weight: 600;
+}
+
+.versions__diff .diff {
+  background: var(--ordo-bg-panel);
+  border-bottom: 1px solid var(--ordo-border-color);
+}
+
+@media (max-width: 1080px) {
+  .versions {
+    display: block;
+    overflow: auto;
+  }
+
+  .versions__rules {
+    display: flex;
+    padding: 0;
+    border-bottom: 1px solid var(--ordo-border-color);
+    border-right: 0;
+  }
+
+  .versions__rule {
+    width: auto;
+    min-height: 40px;
+    flex-shrink: 0;
+  }
+
+  .versions__rule[aria-current='true'] {
+    box-shadow: inset 0 -2px 0 var(--ordo-accent);
+  }
+
+  .versions__list {
+    max-height: 264px;
+    border-bottom: 1px solid var(--ordo-border-color);
+    border-right: 0;
+  }
+
+  .versions__diff {
+    overflow: visible;
+  }
 }
 </style>

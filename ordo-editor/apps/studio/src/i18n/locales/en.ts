@@ -821,23 +821,12 @@ export default {
   },
   versions: {
     title: 'Version History',
-    desc: 'View ruleset change history and roll back to any previous version (admin+ required)',
     rulesets: 'Rulesets',
     noRulesets: 'No rulesets',
-    placeholder: 'Select a ruleset to view version history',
-    current: 'Current',
     noVersions: 'No version history',
-    currentTag: 'Current',
-    rollbackBtn: 'Roll back to this version',
-    rollbackDialog: 'Roll Back Version',
-    rollbackConfirm:
-      'Are you sure you want to roll back "{name}" to version #{seq}? This will overwrite the current version.',
-    rollbackConfirmBtn: 'Confirm Rollback',
-    rollbackCancel: 'Cancel',
     rollbackSuccess: 'Restored version #{seq} as draft {version}',
     rollbackFailed: 'Rollback failed',
     loadFailed: 'Failed to load version history',
-    loadError: 'Load failed',
   },
   historyPanel: {
     title: 'History',

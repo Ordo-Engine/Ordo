@@ -8,6 +8,7 @@ import {
   subRuleApi,
   type PlatformApiError,
 } from '@/api/platform-client';
+import { UnreachableError } from '@/api/connection';
 import { i18n } from '@/i18n';
 import { normalizeRuleset } from '@/utils/ruleset';
 import { stripRuntimeGeneratedArtifacts } from '@/utils/ruleset';
@@ -150,8 +151,12 @@ export const useProjectStore = defineStore('project', () => {
         // an empty list must mean "no rulesets", not "the load failed".
         const msg = e?.message || 'Failed to load rulesets';
         rulesetsError.value = msg;
-        draftMetas.value = [];
-        MessagePlugin.error(msg);
+        // What was loaded before is still true when the server can't be reached,
+        // and the shell already says so.
+        if (!(e instanceof UnreachableError)) {
+          draftMetas.value = [];
+          MessagePlugin.error(msg);
+        }
       }
     } else {
       draftMetas.value = [];

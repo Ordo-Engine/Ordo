@@ -83,6 +83,11 @@ export default {
     orLoginWith: '或透過以下方式登入',
     ssoNotConfigured: '您的組織尚未配置此登入方式。',
   },
+  connection: {
+    unreachable: '連不上伺服器',
+    retry: '重試',
+    editsKept: '未儲存的修改還在',
+  },
   nav: {
     dashboard: '首頁',
     orgs: '組織',

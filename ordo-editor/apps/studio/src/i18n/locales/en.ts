@@ -85,6 +85,11 @@ export default {
     orLoginWith: 'Or continue with',
     ssoNotConfigured: 'This login method is not configured for your organization.',
   },
+  connection: {
+    unreachable: "Can't reach the server",
+    retry: 'Retry',
+    editsKept: 'Your unsaved changes are still here',
+  },
   nav: {
     dashboard: 'Dashboard',
     orgs: 'Orgs',

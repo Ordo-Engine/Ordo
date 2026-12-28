@@ -5,6 +5,7 @@
 
 import { unsupportedHitPolicy, type RuleSet } from '@ordo-engine/editor-core';
 import { i18n } from '@/i18n';
+import { send } from './connection';
 import type {
   AppendRulesetHistoryEntry,
   SystemConfig,
@@ -129,9 +130,9 @@ function noteUnauthorized(status: number, token?: string): void {
 
 async function request<T>(
   path: string,
-  options: RequestInit & { token?: string } = {}
+  options: RequestInit & { token?: string; background?: boolean } = {}
 ): Promise<T> {
-  const { token, ...init } = options;
+  const { token, background, ...init } = options;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Accept-Language': currentLocale(),
@@ -141,7 +142,7 @@ async function request<T>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const resp = await fetch(`${BASE}${path}`, { ...init, headers });
+  const resp = await send(`${BASE}${path}`, { ...init, headers }, background);
   if (!resp.ok) {
     noteUnauthorized(resp.status, token);
     let errMsg = `HTTP ${resp.status}`;
@@ -175,7 +176,7 @@ async function requestText(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const resp = await fetch(`${BASE}${path}`, { ...init, headers });
+  const resp = await send(`${BASE}${path}`, { ...init, headers });
   if (!resp.ok) {
     noteUnauthorized(resp.status, token);
     let errMsg = `HTTP ${resp.status}`;
@@ -814,7 +815,7 @@ export const rulesetDraftApi = {
     req: SaveDraftRequest
   ): Promise<ProjectRuleset | DraftConflictResponse> {
     refuseUnsupportedTable(req.ruleset);
-    const resp = await fetch(
+    const resp = await send(
       `${BASE}/orgs/${orgId}/projects/${projectId}/rulesets/${encodeURIComponent(name)}`,
       {
         method: 'PUT',
@@ -1294,7 +1295,7 @@ export const notificationApi = {
   },
 
   count(token: string, orgId: string): Promise<NotificationCount> {
-    return request(`/orgs/${orgId}/notifications/count`, { token });
+    return request(`/orgs/${orgId}/notifications/count`, { token, background: true });
   },
 
   markRead(token: string, orgId: string, notifId: string): Promise<void> {

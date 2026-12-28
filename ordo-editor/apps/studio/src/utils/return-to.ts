@@ -9,3 +9,9 @@ export function readReturnTo(query: LocationQuery): string | null {
   if (typeof value !== 'string') return null;
   return value.startsWith('/orgs/') ? value : null;
 }
+
+/** The page to open after signing in. Anything but an in-app path means the start page. */
+export function readRedirect(query: LocationQuery): string {
+  const value = query.redirect;
+  return typeof value === 'string' && /^\/(?![/\\])/.test(value) ? value : '/';
+}

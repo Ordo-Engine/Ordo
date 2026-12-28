@@ -2,7 +2,7 @@ import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import TDesign from 'tdesign-vue-next';
 import { initWasm } from '@ordo-engine/editor-core';
-import router from './router';
+import router, { wantedPath } from './router';
 import App from './App.vue';
 import { i18n } from './i18n';
 import { setUnauthorizedHandler } from './api/platform-client';
@@ -22,6 +22,8 @@ async function bootstrap() {
     console.error('[ordo] WASM init failed:', err);
   }
 
+  document.documentElement.lang = (i18n.global.locale as any).value;
+
   const app = createApp(App);
   app.use(createPinia());
   app.use(router);
@@ -35,9 +37,8 @@ async function bootstrap() {
   setUnauthorizedHandler(() => {
     if (!auth.isLoggedIn) return;
     auth.logout();
-    const current = router.currentRoute.value;
-    if (current.name !== 'login') {
-      router.replace({ name: 'login', query: { redirect: current.fullPath } });
+    if (router.currentRoute.value.name !== 'login') {
+      router.replace({ name: 'login', query: { redirect: wantedPath } });
     }
   });
 

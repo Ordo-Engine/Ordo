@@ -247,9 +247,16 @@ const router = createRouter({
   ],
 });
 
+/**
+ * The page being opened, or the open one. `currentRoute` is still the page before
+ * while a guard loads the workspace, which is when an expired session shows up.
+ */
+export let wantedPath = '/';
+
 // Navigation guard: redirect to login if not authenticated
 router.beforeEach((to) => {
   const auth = useAuthStore();
+  if (!to.meta.public) wantedPath = to.fullPath;
   if (!to.meta.public && !auth.isLoggedIn) {
     return { name: 'login', query: { redirect: to.fullPath } };
   }

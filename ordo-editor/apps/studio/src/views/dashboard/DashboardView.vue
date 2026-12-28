@@ -9,6 +9,7 @@ import { useProjectStore } from '@/stores/project';
 import { useTemplateStore } from '@/stores/template';
 import { serverApi } from '@/api/platform-client';
 import type { Project, ServerInfo } from '@/api/types';
+import NoOrganization from '@/components/NoOrganization.vue';
 import CreateFromTemplateDialog from '@/components/project/CreateFromTemplateDialog.vue';
 
 const router = useRouter();
@@ -20,6 +21,7 @@ const projectStore = useProjectStore();
 const templateStore = useTemplateStore();
 
 const showTemplateDialog = ref(false);
+const loaded = ref(false);
 const serverLoading = ref(false);
 const servers = ref<ServerInfo[]>([]);
 
@@ -57,6 +59,7 @@ const isAdmin = computed(() => {
 
 onMounted(async () => {
   await dash.fetchDashboardData();
+  loaded.value = true;
   await Promise.all([loadTemplates(), loadServers()]);
 });
 
@@ -133,7 +136,9 @@ function formatDate(iso: string) {
 </script>
 
 <template>
-  <div class="workspace-page">
+  <div v-if="!orgStore.currentOrg && !loaded" class="workspace-page" />
+  <div v-else-if="orgStore.orgs.length === 0" class="workspace-page"><NoOrganization /></div>
+  <div v-else class="workspace-page">
     <div class="workspace-toolbar">
       <div>
         <h2 class="workspace-title">{{ t('dashboard.workspaceTitle') }}</h2>

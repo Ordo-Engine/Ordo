@@ -243,6 +243,13 @@ pub async fn connect_client(nats_url: &str) -> Result<async_nats::Client, async_
     Ok(options.connect(server_addr.as_str()).await?)
 }
 
+/// A NATS URL without its credentials, for logs and error messages.
+pub fn display_url(nats_url: &str) -> String {
+    connect_options_and_addr(nats_url)
+        .map(|(_, addr)| addr)
+        .unwrap_or_else(|_| "<invalid NATS URL>".to_string())
+}
+
 fn rpc_prefix(subject_prefix: &str) -> String {
     let safe_prefix = subject_prefix
         .chars()
@@ -710,6 +717,18 @@ fn resolve_server_registry_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_url_hides_credentials() {
+        for (url, shown) in [
+            ("nats://nats:4222", "nats://nats:4222"),
+            ("nats://user:s3cret@nats:4222", "nats://nats:4222"),
+            ("nats://s3cret@nats:4222", "nats://nats:4222"),
+            ("user:s3cret@nats:4222", "<invalid NATS URL>"),
+        ] {
+            assert_eq!(display_url(url), shown);
+        }
+    }
 
     #[test]
     fn server_rpc_subject_uses_non_stream_prefix() {

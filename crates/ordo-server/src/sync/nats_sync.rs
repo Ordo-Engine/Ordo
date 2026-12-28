@@ -620,8 +620,15 @@ fn connect_options_and_addr(
 pub async fn connect_client(nats_url: &str) -> Result<async_nats::Client, async_nats::Error> {
     let (options, server_addr) = connect_options_and_addr(nats_url)?;
     let client = options.connect(server_addr.as_str()).await?;
-    info!("Connected to NATS at {}", nats_url);
+    info!("Connected to NATS at {}", server_addr);
     Ok(client)
+}
+
+/// A NATS URL without its credentials, for logs and error messages.
+pub fn display_url(nats_url: &str) -> String {
+    connect_options_and_addr(nats_url)
+        .map(|(_, addr)| addr)
+        .unwrap_or_else(|_| "<invalid NATS URL>".to_string())
 }
 
 fn rpc_prefix(subject_prefix: &str) -> String {
@@ -665,6 +672,18 @@ pub async fn publish_immediate(
 mod tests {
     use super::*;
     use crate::sync::event::SyncEvent;
+
+    #[test]
+    fn display_url_hides_credentials() {
+        for (url, shown) in [
+            ("nats://nats:4222", "nats://nats:4222"),
+            ("nats://user:s3cret@nats:4222", "nats://nats:4222"),
+            ("nats://s3cret@nats:4222", "nats://nats:4222"),
+            ("user:s3cret@nats:4222", "<invalid NATS URL>"),
+        ] {
+            assert_eq!(display_url(url), shown);
+        }
+    }
 
     #[test]
     fn test_default_subject_prefix() {

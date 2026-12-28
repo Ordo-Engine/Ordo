@@ -618,7 +618,9 @@ async fn main() -> anyhow::Result<()> {
         let server_id = config.resolve_server_id()?;
         info!(
             "Initializing NATS sync (url={}, instance={}, prefix={})",
-            nats_url, instance_id, config.nats_subject_prefix
+            sync::nats_sync::display_url(nats_url),
+            instance_id,
+            config.nats_subject_prefix
         );
 
         match sync::nats_sync::connect_client(nats_url).await {
@@ -713,7 +715,8 @@ async fn main() -> anyhow::Result<()> {
             Err(e) => {
                 warn!(
                     "Failed to connect to NATS at {}: {} — NATS sync disabled",
-                    nats_url, e
+                    sync::nats_sync::display_url(nats_url),
+                    e
                 );
             }
         }

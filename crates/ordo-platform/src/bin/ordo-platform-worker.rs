@@ -18,7 +18,7 @@ use clap::Parser;
 use ordo_platform::{
     bootstrap_platform_store, build_app_state, config::PlatformConfig, connect_platform_store,
     init_tracing, metrics, publish_existing_tenants, release, start_release_reconciliation,
-    start_server_registry_maintenance,
+    start_server_registry_maintenance, sync,
 };
 use tracing::{error, info};
 
@@ -40,10 +40,10 @@ async fn main() -> anyhow::Result<()> {
     }
 
     info!("Starting ordo-platform-worker");
-    if config.nats_enabled() {
+    if let Some(nats_url) = config.nats_url.as_deref() {
         info!(
             "NATS sync enabled (url={}, prefix={})",
-            config.nats_url.as_deref().unwrap_or(""),
+            sync::display_url(nats_url),
             config.nats_subject_prefix
         );
     }

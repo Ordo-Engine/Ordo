@@ -28,6 +28,22 @@ type ApiResult<T> = std::result::Result<T, ApiError>;
 const HEADER_SIGNATURE: &str = "x-ordo-signature";
 const HEADER_PUBLIC_KEY: &str = "x-ordo-public-key";
 
+/// Longest operator name kept in an audit record.
+pub(crate) const MAX_OPERATOR_CHARS: usize = 128;
+
+/// Who the request says it is from, for audit records: `X-Operator`, or else
+/// `X-Forwarded-User`.
+///
+/// The caller writes these headers and nothing here verifies them. They are an
+/// identity only behind a trusted proxy that overwrites both on every request.
+pub(crate) fn operator_from_headers(headers: &HeaderMap) -> Option<String> {
+    ["x-operator", "x-forwarded-user"].iter().find_map(|name| {
+        let value = std::str::from_utf8(headers.get(*name)?.as_bytes()).ok()?;
+        let value = value.trim();
+        (!value.is_empty()).then(|| value.chars().take(MAX_OPERATOR_CHARS).collect())
+    })
+}
+
 fn parse_header_signature(headers: &HeaderMap) -> ApiResult<Option<SignatureConfig>> {
     let signature_header = headers
         .get(HEADER_SIGNATURE)
@@ -309,6 +325,8 @@ pub async fn create_ruleset(
             .map_err(|e| ApiError::forbidden(format!("Signature verification failed: {}", e)))?;
     }
 
+    let operator = operator_from_headers(&headers);
+
     // Now we can consume the payload without cloning. Studio-format rulesets
     // (what the CLI and rule packs write) are converted here.
     let mut ruleset = crate::store::ruleset_from_json(payload)
@@ -355,7 +373,7 @@ pub async fn create_ruleset(
         let from_ver = old_version.unwrap_or_default();
         state
             .audit_logger
-            .log_rule_updated(&rule_id, &from_ver, &new_version, source_ip);
+            .log_rule_updated(&rule_id, &from_ver, &new_version, source_ip, operator);
         state
             .webhook_manager
             .fire(
@@ -372,7 +390,7 @@ pub async fn create_ruleset(
         let rule_id = format!("{}/{}", tenant.id, name);
         state
             .audit_logger
-            .log_rule_created(&rule_id, &new_version, source_ip);
+            .log_rule_created(&rule_id, &new_version, source_ip, operator);
         state
             .webhook_manager
             .fire(
@@ -406,6 +424,7 @@ pub async fn delete_ruleset(
     State(state): State<AppState>,
     Extension(tenant): Extension<TenantContext>,
     connect_info: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
     Path(name): Path<String>,
 ) -> ApiResult<StatusCode> {
     let mut store = state.store.write().await;
@@ -416,7 +435,10 @@ pub async fn delete_ruleset(
         // Log audit event
         let source_ip = connect_info.map(|ci| ci.0.ip().to_string());
         let rule_id = format!("{}/{}", tenant.id, name);
-        state.audit_logger.log_rule_deleted(&rule_id, source_ip);
+        let operator = operator_from_headers(&headers);
+        state
+            .audit_logger
+            .log_rule_deleted(&rule_id, source_ip, operator);
         state
             .webhook_manager
             .fire(
@@ -906,6 +928,7 @@ pub async fn rollback_ruleset(
     State(state): State<AppState>,
     Extension(tenant): Extension<TenantContext>,
     connect_info: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
     Path(name): Path<String>,
     Json(request): Json<RollbackRequest>,
 ) -> ApiResult<Json<RollbackResponse>> {
@@ -936,12 +959,14 @@ pub async fn rollback_ruleset(
             // Log audit event
             let source_ip = connect_info.map(|ci| ci.0.ip().to_string());
             let rule_id = format!("{}/{}", tenant.id, name);
+            let operator = operator_from_headers(&headers);
             state.audit_logger.log_rule_rollback(
                 &rule_id,
                 &from_version,
                 &to_version,
                 request.seq,
                 source_ip,
+                operator,
             );
             state
                 .webhook_manager
@@ -1004,16 +1029,18 @@ pub async fn get_audit_sample_rate(State(state): State<AppState>) -> Json<Sample
 pub async fn set_audit_sample_rate(
     State(state): State<AppState>,
     connect_info: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
     Json(request): Json<SampleRateRequest>,
 ) -> Json<SampleRateResponse> {
     let source_ip = connect_info.map(|ci| ci.0.ip().to_string());
+    let operator = operator_from_headers(&headers);
     let previous = state.audit_logger.set_sample_rate(request.sample_rate);
     let current = state.audit_logger.get_sample_rate();
 
     // Log the change
     state
         .audit_logger
-        .log_sample_rate_changed(previous, current, source_ip);
+        .log_sample_rate_changed(previous, current, source_ip, operator);
 
     Json(SampleRateResponse {
         sample_rate: current,
@@ -1698,7 +1725,9 @@ pub async fn admin_reload(State(state): State<AppState>) -> ApiResult<Json<serde
     drop(store);
 
     // Reload tenant config
-    if let Err(e) = state.tenant_manager.reload().await {
+    let tenants = state.tenant_manager.reload().await;
+    metrics::record_hot_reload("tenant_config", tenants.is_ok());
+    if let Err(e) = tenants {
         tracing::warn!("Tenant config reload failed during admin reload: {}", e);
     }
 

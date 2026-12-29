@@ -97,6 +97,19 @@ curl -X POST http://localhost:8080/api/v1/rulesets/discount/rollback \
 
 这些端点不受 API token 和并发上限限制。
 
+磁盘上的规则加载失败时，`/healthz/ready` 也会显示出来。这时旧版本继续运行，所以状态码仍是 `200`：
+
+```json
+"sync": {
+  "last_reload_error": { "kind": "rule", "source": "fees.json", "message": "EOF while parsing an object at line 3 column 0", "timestamp_seconds": 1798554000 },
+  "reload_error_count": 1
+}
+```
+
+- `last_reload_error` 是最近一条还没恢复的错误，没有时为 `null`。`reload_error_count` 是还没恢复的错误数量。
+- `kind` 是 `rule`、`rules_dir` 或 `tenant_config`。`source` 是文件名，多租户时前面带租户。错误信息里可能引用文件中的几个词。
+- 同一个文件重新加载成功或被删除后，这条错误才会消失。启动、`--watch-rules` 和 `POST /api/v1/admin/reload` 都会检查。
+
 ## 审计日志
 
 规则变更和部分执行记录会以 JSON 行写到 stdout；设置 `--audit-dir` 后还会按天写入文件：
@@ -110,6 +123,14 @@ ordo-server --rules-dir ./rules --audit-dir ./audit --audit-sample-rate 10
 ```
 
 事件有 `server_started`、`server_stopped`、`rule_created`、`rule_updated`、`rule_deleted`、`rule_rollback`、`rule_executed`（抽样）和 `sample_rate_changed`。`--audit-sample-rate` 是记录执行的百分比，默认 10。运行时可以用 `PUT /api/v1/config/audit-sample-rate` 加 `{"sample_rate": 50}` 修改。
+
+修改规则和采样率的记录里还可以有 `operator`（操作人）。它取自请求头 `X-Operator`，没有时取 `X-Forwarded-User`，最多 128 个字符：
+
+```bash
+curl -X DELETE localhost:8080/api/v1/rulesets/discount -H 'X-Operator: alice'
+```
+
+这两个请求头由调用方填写，Ordo 不做验证。只有当服务只能经过一个可信代理访问，并且代理会验证用户登录、在每个请求上覆盖或去掉这两个头时，才能把 `operator` 当作身份。否则它只是一条备注。
 
 ## 访问控制
 

@@ -2,6 +2,7 @@
 //!
 //! Provides tenant configs with optional file persistence.
 
+use crate::reload_errors::{ReloadErrors, TENANT_CONFIG};
 use crate::sync::event::SyncEvent;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -78,6 +79,9 @@ impl TenantStore {
     }
 }
 
+/// How the config file is called in `ReloadErrors`
+const TENANT_FILE: &str = "tenants.json";
+
 #[derive(Debug)]
 pub struct TenantManager {
     tenants: RwLock<HashMap<String, TenantConfig>>,
@@ -85,6 +89,8 @@ pub struct TenantManager {
     defaults: TenantDefaults,
     /// Sync channel for publishing tenant config changes to NATS.
     sync_tx: RwLock<Option<mpsc::UnboundedSender<SyncEvent>>>,
+    /// Set while the config file on disk does not load
+    reload_errors: ReloadErrors,
 }
 
 impl TenantManager {
@@ -99,7 +105,22 @@ impl TenantManager {
             store,
             defaults,
             sync_tx: RwLock::new(None),
+            reload_errors: ReloadErrors::default(),
         })
+    }
+
+    pub fn reload_errors(&self) -> &ReloadErrors {
+        &self.reload_errors
+    }
+
+    /// Write the tenants to the backing store, if there is one. That replaces
+    /// a config file that did not load.
+    async fn save(&self, tenants: &HashMap<String, TenantConfig>) -> io::Result<()> {
+        if let Some(store) = &self.store {
+            store.save(tenants).await?;
+            self.reload_errors.clear(TENANT_CONFIG, TENANT_FILE);
+        }
+        Ok(())
     }
 
     pub fn defaults(&self) -> &TenantDefaults {
@@ -111,9 +132,7 @@ impl TenantManager {
         if !guard.contains_key(tenant_id) {
             let config = TenantConfig::default_for_id(tenant_id, &self.defaults);
             guard.insert(tenant_id.to_string(), config);
-            if let Some(store) = &self.store {
-                store.save(&guard).await?;
-            }
+            self.save(&guard).await?;
             info!("Created default tenant '{}'", tenant_id);
         }
         Ok(())
@@ -132,9 +151,7 @@ impl TenantManager {
     pub async fn upsert(&self, config: TenantConfig) -> io::Result<()> {
         let mut guard = self.tenants.write().await;
         guard.insert(config.id.clone(), config);
-        if let Some(store) = &self.store {
-            store.save(&guard).await?;
-        }
+        self.save(&guard).await?;
         self.publish_sync_event(&guard).await;
         Ok(())
     }
@@ -143,9 +160,7 @@ impl TenantManager {
         let mut guard = self.tenants.write().await;
         let existed = guard.remove(tenant_id).is_some();
         if existed {
-            if let Some(store) = &self.store {
-                store.save(&guard).await?;
-            }
+            self.save(&guard).await?;
             self.publish_sync_event(&guard).await;
         }
         Ok(existed)
@@ -169,7 +184,14 @@ impl TenantManager {
             Some(s) => s,
             None => return Ok(()),
         };
-        let new_tenants = store.load().await?;
+        let new_tenants = match store.load().await {
+            Ok(tenants) => tenants,
+            Err(e) => {
+                self.reload_errors.record(TENANT_CONFIG, TENANT_FILE, &e);
+                return Err(e);
+            }
+        };
+        self.reload_errors.clear(TENANT_CONFIG, TENANT_FILE);
         let count = new_tenants.len();
         let mut guard = self.tenants.write().await;
         *guard = new_tenants;
@@ -224,9 +246,7 @@ impl TenantManager {
         config.name = name.to_string();
         config.enabled = enabled;
         guard.insert(tenant_id.to_string(), config);
-        if let Some(store) = &self.store {
-            store.save(&guard).await?;
-        }
+        self.save(&guard).await?;
         info!("Applied sync tenant upsert '{}'", tenant_id);
         Ok(())
     }
@@ -236,9 +256,7 @@ impl TenantManager {
         let mut guard = self.tenants.write().await;
         let existed = guard.remove(tenant_id).is_some();
         if existed {
-            if let Some(store) = &self.store {
-                store.save(&guard).await?;
-            }
+            self.save(&guard).await?;
             info!("Applied sync tenant delete '{}'", tenant_id);
         }
         Ok(existed)
@@ -317,5 +335,23 @@ mod tests {
         manager.reload().await.unwrap();
         assert_eq!(manager.list().await.len(), 2);
         assert!(manager.get("new-tenant").await.is_some());
+
+        // A broken file keeps the tenants and stays reported until it is
+        // fixed, or replaced by a change through the API.
+        for fixed_by_api in [true, false] {
+            tokio::fs::write(&store_path, "{").await.unwrap();
+            assert!(manager.reload().await.is_err());
+            assert_eq!(manager.list().await.len(), 2);
+            assert_eq!(manager.reload_errors().list().len(), 1);
+
+            if fixed_by_api {
+                let config = manager.get("default").await.unwrap();
+                manager.upsert(config).await.unwrap();
+            } else {
+                tokio::fs::write(&store_path, "{}").await.unwrap();
+                manager.reload().await.unwrap();
+            }
+            assert!(manager.reload_errors().list().is_empty());
+        }
     }
 }

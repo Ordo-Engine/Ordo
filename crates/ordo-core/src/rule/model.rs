@@ -72,6 +72,14 @@ fn default_timeout_ms() -> u64 {
     5000
 }
 
+/// Step id as diagnostics report it: `<graph>/<step>` inside an inline sub-rule.
+pub(super) fn step_label(graph: Option<&str>, step_id: &str) -> String {
+    match graph {
+        Some(graph) => format!("{graph}/{step_id}"),
+        None => step_id.to_string(),
+    }
+}
+
 /// Field missing behavior
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -346,6 +354,38 @@ impl RuleSet {
             }
         }
         Ok(())
+    }
+
+    /// Compile every expression string, collecting all errors instead of
+    /// stopping at the first one.
+    ///
+    /// Same work as [`RuleSet::compile`], but returns `(step_id, message)`
+    /// diagnostics for tooling (`ordo validate`), in step order: what fails to
+    /// parse is reported and stays uncompiled, everything else is compiled.
+    /// Steps inside an inline sub-rule graph report `<graph>/<step>`.
+    pub fn compile_all(&mut self) -> Vec<(String, String)> {
+        fn compile_steps(
+            graph: Option<&str>,
+            steps: &mut FastMap<String, Step>,
+            errors: &mut Vec<(String, String)>,
+        ) {
+            let mut steps: Vec<(&String, &mut Step)> = steps.iter_mut().collect();
+            steps.sort_by_key(|(id, _)| *id);
+            for (id, step) in steps {
+                for message in step.compile_all() {
+                    errors.push((step_label(graph, id), message));
+                }
+            }
+        }
+
+        let mut errors = Vec::new();
+        compile_steps(None, &mut self.steps, &mut errors);
+        let mut graphs: Vec<(&String, &mut SubRuleGraph)> = self.sub_rules.iter_mut().collect();
+        graphs.sort_by_key(|(name, _)| *name);
+        for (name, graph) in graphs {
+            compile_steps(Some(name), &mut graph.steps, &mut errors);
+        }
+        errors
     }
 
     /// Load from JSON string and compile expressions.

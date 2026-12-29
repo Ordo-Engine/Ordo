@@ -33,7 +33,7 @@ AGENTS.md              给编码 Agent 的说明
 | --- | --- |
 | `init [dir]` | 新建项目 |
 | `new ruleset\|fact\|concept <name>` | 添加规则集（带一个空测试文件）、事实或概念 |
-| `validate [name]` | 编译规则集，报告错误 |
+| `validate [name]` | 编译规则集，报告错误，见[`validate` 检查什么](#validate-检查什么) |
 | `test [name]` | 跑测试用例。单个文件用 `--rule` 和 `--tests` |
 | `trace <name> --input <json>` | 跑一条输入，打印执行路径 |
 | `impact <name>` | 列出这次改动影响的决策，见[测试与影响](/zh/guide/testing) |
@@ -50,6 +50,12 @@ AGENTS.md              给编码 Agent 的说明
 | `completions <shell>` | bash、zsh、fish、powershell、elvish 的补全脚本 |
 
 `validate`、`test`、`trace`、`impact` 和 `replay` 都用内置引擎离线运行。概念的计算方式和平台一样，所以本地结果和线上一致。
+
+## `validate` 检查什么
+
+- 每个表达式都能解析。所有错误一次列出，并带上步骤 ID（子规则里是 `<子规则>/<步骤>`）。
+- `next_step`、子规则和入口步骤都存在。
+- 声明了[输入字段](/zh/guide/rule-structure#输入校验)时，规则只读取声明过的字段。
 
 ## 和平台同步
 

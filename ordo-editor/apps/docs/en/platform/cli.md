@@ -33,7 +33,7 @@ AGENTS.md              notes for coding agents
 | --- | --- |
 | `init [dir]` | Create a project |
 | `new ruleset\|fact\|concept <name>` | Add a ruleset (with an empty test file), a fact or a concept |
-| `validate [name]` | Compile rulesets and report errors |
+| `validate [name]` | Compile rulesets and report errors. See [What `validate` checks](#what-validate-checks) |
 | `test [name]` | Run test cases. `--rule` and `--tests` for a single file |
 | `trace <name> --input <json>` | Run one input and print the path |
 | `impact <name>` | List the decisions an edit changed. See [Testing and Impact](/en/guide/testing) |
@@ -50,6 +50,12 @@ AGENTS.md              notes for coding agents
 | `completions <shell>` | Shell completion for bash, zsh, fish, powershell or elvish |
 
 `validate`, `test`, `trace`, `impact` and `replay` run on the embedded engine, offline. Concepts are computed the same way the platform does it, so local results match production.
+
+## What `validate` checks
+
+- Every expression parses. All errors are listed, each with its step id (`<sub-rule>/<step>` inside a sub-rule).
+- Every `next_step`, sub-rule and entry step exists.
+- With an [input schema](/en/guide/rule-structure#input-schema), rules only read declared fields.
 
 ## Sync with the platform
 

@@ -60,6 +60,7 @@ mod json;
 mod metrics;
 mod middleware;
 mod rate_limiter;
+mod reload_errors;
 mod store;
 mod sync;
 mod telemetry;
@@ -1452,9 +1453,11 @@ async fn readiness_check(State(state): State<AppState>) -> impl IntoResponse {
 async fn build_readiness_payload(state: &AppState) -> (axum::http::StatusCode, serde_json::Value) {
     let store_result = tokio::time::timeout(Duration::from_secs(2), state.store.read()).await;
 
+    let mut reload_errors = state.tenant_manager.reload_errors().list();
     let (store_lock_ok, rules_count, storage_mode) = match store_result {
         Ok(guard) => {
             metrics::set_rules_count(guard.len() as i64);
+            reload_errors.extend(guard.reload_errors().list());
             let mode = if guard.persistence_enabled() {
                 "persistent"
             } else {
@@ -1477,6 +1480,10 @@ async fn build_readiness_payload(state: &AppState) -> (axum::http::StatusCode, s
     } else {
         true
     };
+
+    // A failed reload keeps the previous rules running, so it is reported but
+    // does not take the instance out of rotation.
+    let last_reload_error = reload_errors.iter().max_by_key(|e| e.timestamp_seconds);
 
     let is_ready = store_lock_ok && disk_ok;
     let status_code = if is_ready {
@@ -1504,6 +1511,8 @@ async fn build_readiness_payload(state: &AppState) -> (axum::http::StatusCode, s
                 "nats_configured": state.config.nats_enabled(),
                 "watch_rules": state.config.watch_rules,
                 "last_reload_timestamp": metrics::LAST_RELOAD_TIMESTAMP.get(),
+                "last_reload_error": last_reload_error.map(|e| e.to_json()),
+                "reload_error_count": reload_errors.len(),
             },
             "debug_mode": state.config.debug_enabled()
         }),
@@ -1520,10 +1529,13 @@ async fn prometheus_metrics(State(state): State<AppState>) -> impl IntoResponse 
 }
 
 async fn build_prometheus_metrics_text(state: &AppState) -> String {
-    // Update rules count before encoding
+    // Update rules count and open reload errors before encoding
     let store = state.store.read().await;
     metrics::set_rules_count(store.len() as i64);
+    let rule_errors = store.reload_errors().list().len();
     drop(store);
+    let tenant_errors = state.tenant_manager.reload_errors().list().len();
+    metrics::RELOAD_ERRORS.set((rule_errors + tenant_errors) as i64);
 
     // Combine standard metrics with custom rule metrics
     let standard_metrics = metrics::encode_metrics();

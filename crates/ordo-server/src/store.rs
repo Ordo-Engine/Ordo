@@ -5,6 +5,7 @@
 //! Supports version management with automatic backup of previous versions.
 
 use crate::metrics;
+use crate::reload_errors::{ReloadErrors, RULE, RULES_DIR};
 use crate::sync::event::SyncEvent;
 use crate::sync::file_watcher::RecentWrites;
 use crate::wal::{WalManager, WalOpKind};
@@ -218,6 +219,8 @@ pub struct RuleStore {
     recent_writes: Option<Arc<RecentWrites>>,
     /// Write-Ahead Log manager (None = WAL disabled or no rules_dir).
     wal: Option<Arc<WalManager>>,
+    /// Rule files that are on disk but did not load
+    reload_errors: ReloadErrors,
 }
 
 /// Version information for a rule
@@ -277,6 +280,7 @@ impl RuleStore {
             data: HashMap::new(),
             recent_writes: None,
             wal: None,
+            reload_errors: ReloadErrors::default(),
         }
     }
 
@@ -305,6 +309,7 @@ impl RuleStore {
             data: HashMap::new(),
             recent_writes: None,
             wal: None,
+            reload_errors: ReloadErrors::default(),
         }
     }
 
@@ -332,6 +337,7 @@ impl RuleStore {
             data: HashMap::new(),
             recent_writes: None,
             wal: None,
+            reload_errors: ReloadErrors::default(),
         }
     }
 
@@ -371,6 +377,7 @@ impl RuleStore {
             data: HashMap::new(),
             recent_writes: None,
             wal: None,
+            reload_errors: ReloadErrors::default(),
         }
     }
 
@@ -458,12 +465,60 @@ impl RuleStore {
         }
     }
 
+    /// Rule files that are on disk but did not load.
+    pub fn reload_errors(&self) -> &ReloadErrors {
+        &self.reload_errors
+    }
+
+    /// Name of a rule file in `reload_errors`: the file name, below its tenant
+    /// if there are tenants. The watcher and a scan can spell the full path of
+    /// one file differently, so it can't be the key.
+    fn reload_source(&self, path: &Path) -> String {
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        self.make_key(&self.tenant_id_from_path(path), &file)
+    }
+
+    /// The files of this rule were replaced or deleted by this process.
+    fn clear_reload_errors(&self, tenant_id: &str, name: &str) {
+        for ext in ["json", "yaml", "yml"] {
+            let source = self.make_key(tenant_id, &format!("{name}.{ext}"));
+            self.reload_errors.clear(RULE, &source);
+        }
+    }
+
+    /// Whether a path is external data (`data/<name>.json`) rather than a rule.
+    pub fn is_data_file(&self, path: &Path) -> bool {
+        let Some(dir) = path.parent() else {
+            return false;
+        };
+        if dir.file_name() != Some("data".as_ref()) {
+            return false;
+        }
+        // With tenants, `<rules_dir>/data/` holds the rules of a tenant "data".
+        let rules_dir = self.rules_dir.as_deref().and_then(Path::file_name);
+        !self.multi_tenancy_enabled || dir.parent().and_then(Path::file_name) != rules_dir
+    }
+
     /// Load all rules from the configured directory
     ///
     /// This scans the rules directory and loads all .json, .yaml, .yml files.
     /// If multiple files exist for the same rule name (different formats),
-    /// JSON takes priority.
+    /// JSON takes priority. A file that does not load is skipped, logged and
+    /// kept in `reload_errors`.
     pub fn load_from_dir(&mut self) -> io::Result<usize> {
+        let mut broken = Vec::new();
+        let result = self.scan_rules_dir(&mut broken);
+        match &result {
+            Ok(_) => {
+                self.reload_errors.clear(RULES_DIR, ".");
+                self.reload_errors.retain(RULE, &broken);
+            }
+            Err(e) => self.reload_errors.record(RULES_DIR, ".", e),
+        }
+        result
+    }
+
+    fn scan_rules_dir(&mut self, broken: &mut Vec<String>) -> io::Result<usize> {
         let rules_dir = match &self.rules_dir {
             Some(dir) => dir.clone(),
             None => {
@@ -547,6 +602,12 @@ impl RuleStore {
                     }
                     Err(e) => {
                         error!("Failed to load {:?}: {}", path, e);
+                        // `--tenants-dir` can point into the rules directory.
+                        if path.file_name() != Some("tenants.json".as_ref()) {
+                            let source = self.reload_source(&path);
+                            self.reload_errors.record(RULE, &source, &e);
+                            broken.push(source);
+                        }
                     }
                 }
             }
@@ -848,6 +909,7 @@ impl RuleStore {
             rw.record(path.clone());
         }
 
+        self.clear_reload_errors(tenant_id, name);
         debug!("Persisted rule '{}' to {:?}", name, path);
         Ok(())
     }
@@ -884,6 +946,7 @@ impl RuleStore {
             }
             debug!("Deleted rule file {:?}", yml_path);
         }
+        self.clear_reload_errors(tenant_id, name);
 
         Ok(())
     }
@@ -1663,7 +1726,15 @@ impl RuleStore {
 
         let tenant_id = self.tenant_id_from_path(path);
 
-        let mut ruleset = self.load_ruleset_file(path)?;
+        let source = self.reload_source(path);
+        let mut ruleset = match self.load_ruleset_file(path) {
+            Ok(ruleset) => ruleset,
+            Err(e) => {
+                self.reload_errors.record(RULE, &source, &e);
+                return Err(e);
+            }
+        };
+        self.reload_errors.clear(RULE, &source);
         ruleset.config.tenant_id = Some(tenant_id.clone());
 
         let key = self.make_key(&tenant_id, &file_stem);
@@ -1689,6 +1760,8 @@ impl RuleStore {
         if Self::is_version_file(&file_stem) || file_stem.starts_with('.') {
             return Ok(());
         }
+
+        self.reload_errors.clear(RULE, &self.reload_source(path));
 
         let tenant_id = self.tenant_id_from_path(path);
         let key = self.make_key(&tenant_id, &file_stem);
@@ -2536,6 +2609,89 @@ steps:
         // Temp file should be skipped
         assert!(store.reload_file(&rules_dir.join(".rule.tmp")).is_ok());
         assert_eq!(store.len(), 0);
+    }
+
+    fn broken_sources(store: &RuleStore) -> Vec<String> {
+        let open = store.reload_errors().list();
+        open.into_iter().map(|e| e.source).collect()
+    }
+
+    #[test]
+    fn test_reload_errors_follow_each_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let dir = temp_dir.path().to_path_buf();
+        let rule = |name: &str| create_test_ruleset(name).to_json().unwrap();
+        fs::write(dir.join("a.json"), "{ not json").unwrap();
+        fs::write(dir.join("b.yaml"), "config: 1").unwrap();
+        fs::write(dir.join("good.json"), rule("good")).unwrap();
+
+        // A scan succeeds as a whole, but remembers what it skipped.
+        let mut store = RuleStore::new_with_persistence(dir.clone());
+        assert_eq!(store.load_from_dir().unwrap(), 1);
+        assert_eq!(broken_sources(&store), ["a.json", "b.yaml"]);
+        let server_path = dir.to_string_lossy().to_string();
+        for error in store.reload_errors().list() {
+            assert!(!error.to_json().to_string().contains(&server_path));
+        }
+
+        // Another file that loads, or a new scan, does not hide them.
+        store.reload_file(&dir.join("good.json")).unwrap();
+        store.sync_from_dir().unwrap();
+        assert_eq!(broken_sources(&store), ["a.json", "b.yaml"]);
+
+        // Fixed, by its own reload.
+        fs::write(dir.join("a.json"), rule("a")).unwrap();
+        store.reload_file(&dir.join("a.json")).unwrap();
+        assert_eq!(broken_sources(&store), ["b.yaml"]);
+
+        // Deleted, seen by the watcher.
+        fs::remove_file(dir.join("b.yaml")).unwrap();
+        store.remove_by_path(&dir.join("b.yaml")).unwrap();
+        assert!(broken_sources(&store).is_empty());
+
+        // Broken by a reload, then deleted before a scan.
+        fs::write(dir.join("a.json"), "{").unwrap();
+        assert!(store.reload_file(&dir.join("a.json")).is_err());
+        assert_eq!(broken_sources(&store), ["a.json"]);
+        fs::remove_file(dir.join("a.json")).unwrap();
+        store.load_from_dir().unwrap();
+        assert!(broken_sources(&store).is_empty());
+    }
+
+    #[test]
+    fn test_reload_error_ends_when_the_api_replaces_the_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let mut store = RuleStore::new_with_persistence(temp_dir.path().to_path_buf());
+        for name in ["put", "deleted"] {
+            store.put(create_test_ruleset(name)).unwrap();
+            fs::write(temp_dir.path().join(format!("{name}.json")), "{").unwrap();
+        }
+        store.load_from_dir().unwrap();
+        assert_eq!(broken_sources(&store), ["deleted.json", "put.json"]);
+
+        store.put(create_test_ruleset("put")).unwrap();
+        assert_eq!(broken_sources(&store), ["deleted.json"]);
+        assert!(store.delete("deleted"));
+        assert!(broken_sources(&store).is_empty());
+    }
+
+    #[test]
+    fn test_reload_errors_and_data_files_with_tenants() {
+        let temp_dir = TempDir::new().unwrap();
+        let dir = temp_dir.path().join("tenants");
+        for tenant in ["acme", "data"] {
+            fs::create_dir_all(dir.join(tenant)).unwrap();
+            fs::write(dir.join(tenant).join("fees.json"), "{").unwrap();
+        }
+        let mut store = RuleStore::new_with_persistence(dir.clone());
+        store.enable_multi_tenancy("default".to_string());
+        store.load_from_dir().unwrap();
+        assert_eq!(broken_sources(&store), ["acme/fees.json", "data/fees.json"]);
+
+        assert!(store.is_data_file(&dir.join("acme/data/limits.json")));
+        assert!(!store.is_data_file(&dir.join("acme/fees.json")));
+        // Rules of a tenant that is called "data"
+        assert!(!store.is_data_file(&dir.join("data/fees.json")));
     }
 
     // ==================== Multi-Tenancy Tests ====================

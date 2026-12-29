@@ -186,6 +186,18 @@ lazy_static! {
         "Unix timestamp of the last successful hot reload"
     ).unwrap();
 
+    /// Timestamp of the most recent failed reload or rule load (epoch seconds)
+    pub static ref LAST_RELOAD_ERROR_TIMESTAMP: Gauge = register_gauge!(
+        "ordo_last_reload_error_timestamp_seconds",
+        "Unix timestamp of the most recent failed hot reload or rule load"
+    ).unwrap();
+
+    /// Sources that failed to load and have not recovered
+    pub static ref RELOAD_ERRORS: IntGauge = register_int_gauge!(
+        "ordo_reload_errors",
+        "Rule files and other sources that failed to load and have not recovered"
+    ).unwrap();
+
     // ==================== Batch Execution Metrics ====================
 
     /// Total batch executions counter

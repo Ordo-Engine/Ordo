@@ -97,6 +97,19 @@ curl -X POST http://localhost:8080/api/v1/rulesets/discount/rollback \
 
 这些端点不受 API token 和并发上限限制。
 
+磁盘上的规则加载失败时，`/healthz/ready` 也会显示出来。这时旧版本继续运行，所以状态码仍是 `200`：
+
+```json
+"sync": {
+  "last_reload_error": { "kind": "rule", "source": "fees.json", "message": "EOF while parsing an object at line 3 column 0", "timestamp_seconds": 1798554000 },
+  "reload_error_count": 1
+}
+```
+
+- `last_reload_error` 是最近一条还没恢复的错误，没有时为 `null`。`reload_error_count` 是还没恢复的错误数量。
+- `kind` 是 `rule`、`rules_dir` 或 `tenant_config`。`source` 是文件名，多租户时前面带租户。错误信息里可能引用文件中的几个词。
+- 同一个文件重新加载成功或被删除后，这条错误才会消失。启动、`--watch-rules` 和 `POST /api/v1/admin/reload` 都会检查。
+
 ## 审计日志
 
 规则变更和部分执行记录会以 JSON 行写到 stdout；设置 `--audit-dir` 后还会按天写入文件：

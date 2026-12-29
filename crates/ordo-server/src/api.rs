@@ -1698,7 +1698,9 @@ pub async fn admin_reload(State(state): State<AppState>) -> ApiResult<Json<serde
     drop(store);
 
     // Reload tenant config
-    if let Err(e) = state.tenant_manager.reload().await {
+    let tenants = state.tenant_manager.reload().await;
+    metrics::record_hot_reload("tenant_config", tenants.is_ok());
+    if let Err(e) = tenants {
         tracing::warn!("Tenant config reload failed during admin reload: {}", e);
     }
 

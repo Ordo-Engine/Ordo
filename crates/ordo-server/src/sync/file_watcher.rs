@@ -217,6 +217,11 @@ async fn process_changes(
             continue;
         }
 
+        if store.read().await.is_data_file(&path) {
+            debug!("Skipping external data file {:?}", path);
+            continue;
+        }
+
         if path.exists() {
             let mut store_guard = store.write().await;
             match store_guard.reload_file(&path) {
@@ -259,18 +264,27 @@ async fn poll_fallback(
                 break;
             }
             _ = tokio::time::sleep(POLL_INTERVAL) => {
-                let mut store_guard = store.write().await;
-                match store_guard.load_from_dir() {
-                    Ok(count) => debug!("Poll reload: {} rules loaded", count),
-                    Err(e) => error!("Poll reload failed: {}", e),
-                }
-                drop(store_guard);
-
-                if let Err(e) = tenant_manager.reload().await {
-                    error!("Poll tenant reload failed: {}", e);
-                }
+                poll_once(&store, &tenant_manager).await;
             }
         }
+    }
+}
+
+/// One round of the polling fallback.
+async fn poll_once(store: &Arc<RwLock<RuleStore>>, tenant_manager: &Arc<TenantManager>) {
+    let mut store_guard = store.write().await;
+    let rules = store_guard.load_from_dir();
+    drop(store_guard);
+    metrics::record_hot_reload("poll", rules.is_ok());
+    match rules {
+        Ok(count) => debug!("Poll reload: {} rules loaded", count),
+        Err(e) => error!("Poll reload failed: {}", e),
+    }
+
+    let tenants = tenant_manager.reload().await;
+    metrics::record_hot_reload("tenant_config", tenants.is_ok());
+    if let Err(e) = tenants {
+        error!("Poll tenant reload failed: {}", e);
     }
 }
 
@@ -304,5 +318,56 @@ mod tests {
         assert!(!rw.contains(&path));
         rw.record(path.clone());
         assert!(rw.contains(&path));
+    }
+
+    async fn rules_dir_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Shared) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("data")).unwrap();
+        for (file, content) in files {
+            std::fs::write(dir.path().join(file), content).unwrap();
+        }
+        let store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        let defaults = crate::tenant::TenantDefaults {
+            default_qps_limit: None,
+            default_burst_limit: None,
+            default_timeout_ms: 100,
+        };
+        let tenants = TenantManager::new(None, defaults).await.unwrap();
+        (dir, (Arc::new(RwLock::new(store)), Arc::new(tenants)))
+    }
+
+    type Shared = (Arc<RwLock<RuleStore>>, Arc<TenantManager>);
+
+    const RULE: &str = r#"{
+        "config": {"name": "fees", "entry_step": "ok"},
+        "steps": {"ok": {"id": "ok", "name": "ok", "type": "terminal", "result": {"code": "OK"}}}
+    }"#;
+
+    #[tokio::test]
+    async fn polling_reports_a_broken_file_until_it_is_fixed() {
+        let (dir, (store, tenants)) = rules_dir_with(&[("fees.json", "{")]).await;
+        poll_once(&store, &tenants).await;
+        assert_eq!(store.read().await.reload_errors().list().len(), 1);
+
+        std::fs::write(dir.path().join("fees.json"), RULE).unwrap();
+        poll_once(&store, &tenants).await;
+        assert!(store.read().await.reload_errors().list().is_empty());
+    }
+
+    #[tokio::test]
+    async fn external_data_is_not_loaded_or_removed_as_a_rule() {
+        let files = [("fees.json", RULE), ("data/fees.json", r#"{"max": 5}"#)];
+        let (dir, (store, tenants)) = rules_dir_with(&files).await;
+        store.write().await.load_from_dir().unwrap();
+
+        let data = dir.path().join("data/fees.json");
+        let writes = Arc::new(RecentWrites::new());
+        for _ in ["changed", "deleted"] {
+            process_changes(HashSet::from([data.clone()]), &store, &tenants, &writes).await;
+            let store = store.read().await;
+            assert!(store.exists("fees"));
+            assert!(store.reload_errors().list().is_empty());
+            let _ = std::fs::remove_file(&data);
+        }
     }
 }

@@ -23,7 +23,7 @@ use crate::{
     rate_limiter::RateLimiter,
     readiness_check,
     store::RuleStore,
-    tenant::{TenantDefaults, TenantManager},
+    tenant::{default_tenant_store_path, TenantDefaults, TenantManager, TenantStore},
     AppState, ServerConfig,
 };
 
@@ -363,16 +363,10 @@ async fn test_admin_reload_no_persistence() {
     assert!(body["message"].as_str().unwrap().contains("rules-dir"));
 }
 
-#[tokio::test]
-async fn test_admin_reload_with_persistence() {
-    let dir = tempfile::tempdir().unwrap();
-    // Write a rule file
-    let rule = test_ruleset("reload-test");
-    let path = dir.path().join("reload-test.json");
-    std::fs::write(&path, serde_json::to_string_pretty(&rule).unwrap()).unwrap();
-
+/// The admin reload and readiness endpoints over a rules directory.
+async fn build_persistent_app(dir: &std::path::Path) -> Router {
     let store = Arc::new(RwLock::new(RuleStore::new_with_persistence(
-        dir.path().to_path_buf(),
+        dir.to_path_buf(),
     )));
     let metric_sink = Arc::new(PrometheusMetricSink::new());
     let audit_logger = Arc::new(AuditLogger::new(None, 0));
@@ -383,11 +377,16 @@ async fn test_admin_reload_with_persistence() {
         default_burst_limit: None,
         default_timeout_ms: 100,
     };
-    let tenant_manager = Arc::new(TenantManager::new(None, defaults).await.unwrap());
+    let tenant_store = TenantStore::new(default_tenant_store_path(dir));
+    let tenant_manager = Arc::new(
+        TenantManager::new(Some(tenant_store), defaults)
+            .await
+            .unwrap(),
+    );
     tenant_manager.ensure_default("default").await.unwrap();
     let rate_limiter = Arc::new(RateLimiter::new());
     let mut config = ServerConfig::default();
-    config.rules_dir = Some(dir.path().to_path_buf());
+    config.rules_dir = Some(dir.to_path_buf());
     let config = Arc::new(config);
     let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let webhook_manager = crate::webhook::WebhookManager::new(shutdown_rx);
@@ -407,16 +406,64 @@ async fn test_admin_reload_with_persistence() {
         decide: None,
     };
 
-    let app = Router::new()
+    Router::new()
+        .route("/healthz/ready", get(readiness_check))
         .route("/api/v1/admin/reload", post(api::admin_reload))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             middleware::tenant::tenant_middleware,
         ))
-        .with_state(state);
+        .with_state(state)
+}
+
+#[tokio::test]
+async fn test_admin_reload_with_persistence() {
+    let dir = tempfile::tempdir().unwrap();
+    // Write a rule file
+    let rule = test_ruleset("reload-test");
+    let path = dir.path().join("reload-test.json");
+    std::fs::write(&path, serde_json::to_string_pretty(&rule).unwrap()).unwrap();
+    let app = build_persistent_app(dir.path()).await;
 
     let (status, body) = post_json(&app, "/api/v1/admin/reload", &json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "reloaded");
     assert_eq!(body["rules_loaded"], 1);
+}
+
+#[tokio::test]
+async fn test_readiness_reports_open_reload_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = build_persistent_app(dir.path()).await;
+    let (status, body) = get_request(&app, "/healthz/ready").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["sync"]["last_reload_error"], Value::Null);
+    assert_eq!(body["sync"]["reload_error_count"], 0);
+
+    // The reload as a whole succeeds and must not hide either error.
+    let tenants = default_tenant_store_path(dir.path());
+    let good_tenants = std::fs::read(&tenants).unwrap();
+    std::fs::write(&tenants, "{").unwrap();
+    std::fs::write(dir.path().join("fees.json"), "{").unwrap();
+    let (status, _) = post_json(&app, "/api/v1/admin/reload", &json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = get_request(&app, "/healthz/ready").await;
+    assert_eq!(status, StatusCode::OK, "previous rules keep running");
+    assert_eq!(body["sync"]["reload_error_count"], 2);
+
+    std::fs::write(&tenants, good_tenants).unwrap();
+    post_json(&app, "/api/v1/admin/reload", &json!({})).await;
+    let (_, body) = get_request(&app, "/healthz/ready").await;
+    assert_eq!(body["sync"]["reload_error_count"], 1);
+    let error = &body["sync"]["last_reload_error"];
+    assert_eq!(error["kind"], "rule");
+    assert_eq!(error["source"], "fees.json");
+    assert!(error["timestamp_seconds"].as_u64().unwrap() > 0);
+    let server_path = dir.path().to_string_lossy().to_string();
+    assert!(!error["message"].as_str().unwrap().contains(&server_path));
+
+    std::fs::remove_file(dir.path().join("fees.json")).unwrap();
+    post_json(&app, "/api/v1/admin/reload", &json!({})).await;
+    let (_, body) = get_request(&app, "/healthz/ready").await;
+    assert_eq!(body["sync"]["last_reload_error"], Value::Null);
 }

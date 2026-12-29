@@ -36,7 +36,8 @@ With multi-tenancy, `ordo_tenant_executions_total` (`tenant_id`, `ruleset`, `res
 | `ordo_rules_total` | gauge | |
 | `ordo_store_operations_total` | counter | `operation` |
 | `ordo_hot_reloads_total` | counter | `kind`, `result` |
-| `ordo_last_reload_timestamp_seconds` | gauge | |
+| `ordo_last_reload_timestamp_seconds`, `ordo_last_reload_error_timestamp_seconds` | gauge | |
+| `ordo_reload_errors` | gauge | |
 | `ordo_wal_size_bytes`, `ordo_wal_segments_total`, `ordo_wal_pending_entries` | gauge | |
 | `ordo_wal_writes_total` | counter | `op`, `state` |
 | `ordo_wal_replays_total` | counter | `op`, `result` |
@@ -44,6 +45,8 @@ With multi-tenancy, `ordo_tenant_executions_total` (`tenant_id`, `ruleset`, `res
 | `ordo_sync_events_published_total`, `ordo_sync_events_applied_total` | counter | `event_type` |
 | `ordo_sync_events_failed_total` | counter | `event_type`, `stage` |
 | `ordo_last_sync_timestamp_seconds` | gauge | |
+
+`ordo_reload_errors` counts the rule files and other sources that failed to load and have not recovered. Alert when it stays above 0.
 
 ## Metrics from rules
 

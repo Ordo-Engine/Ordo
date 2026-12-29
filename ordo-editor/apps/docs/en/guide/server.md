@@ -97,6 +97,19 @@ Without `--rules-dir` there is no history and rollback returns an error.
 
 These are never behind the API token or the concurrency limit.
 
+`/healthz/ready` also shows when rules on disk do not load. The previous version keeps running, so the status stays `200`:
+
+```json
+"sync": {
+  "last_reload_error": { "kind": "rule", "source": "fees.json", "message": "EOF while parsing an object at line 3 column 0", "timestamp_seconds": 1798554000 },
+  "reload_error_count": 1
+}
+```
+
+- `last_reload_error` is the most recent failure that is still open, or `null`. `reload_error_count` is the number of open ones.
+- `kind` is `rule`, `rules_dir` or `tenant_config`. `source` is the file name, with the tenant in front when there are tenants. The message can quote a few words of the file.
+- A failure stays until the same file loads or is deleted. It is found at startup, by `--watch-rules` and by `POST /api/v1/admin/reload`.
+
 ## Audit log
 
 Rule changes and a sample of executions are written as JSON lines to stdout, and to daily files when `--audit-dir` is set:

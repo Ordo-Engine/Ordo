@@ -74,9 +74,9 @@ fn first_without_default_fails_closed() {
     let table = DISCOUNT.replace(r#""default": [0, "none"],"#, "");
     let rs = ruleset(&table);
     let err = run(&rs, r#"{"tier": "gold", "amount": 50}"#).unwrap_err();
+    let msg = err.to_string();
     assert!(
-        err.to_string()
-            .contains("No matching row in decision table 'table' and no default"),
+        msg.contains("No matching row in decision table 'table' of ruleset 't' and no default"),
         "{err}"
     );
 }

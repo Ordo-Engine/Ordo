@@ -353,6 +353,7 @@ impl RuleExecutor {
                         tracing,
                         remaining_call_depth - 1,
                         resolver,
+                        &ruleset.config.name,
                     )?;
                     let dur = step_start
                         .map(|t| t.elapsed().as_micros() as u64)
@@ -394,6 +395,7 @@ impl RuleExecutor {
                         &ruleset.config.field_missing,
                         remaining_call_depth,
                         resolver,
+                        &ruleset.config.name,
                     )?;
                     (result, step_start.elapsed().as_micros() as u64, None, None)
                 } else {
@@ -403,6 +405,7 @@ impl RuleExecutor {
                         &ruleset.config.field_missing,
                         remaining_call_depth,
                         resolver,
+                        &ruleset.config.name,
                     )?;
                     (result, 0, None, None)
                 };
@@ -542,6 +545,7 @@ impl RuleExecutor {
         field_missing: &FieldMissingBehavior,
         remaining_call_depth: usize,
         resolver: Option<&dyn super::RuleSetResolver>,
+        ruleset_name: &str,
     ) -> Result<StepResult<'a>> {
         match &step.kind {
             StepKind::Decision {
@@ -590,7 +594,7 @@ impl RuleExecutor {
             StepKind::Terminal { result } => Ok(StepResult::Terminal { result }),
 
             StepKind::DecisionTable(table) => {
-                self.execute_decision_table(step, table, ctx, field_missing)?;
+                self.execute_decision_table(step, table, ctx, field_missing, ruleset_name)?;
                 Ok(StepResult::Continue {
                     next_step: table.next_step.as_str(),
                 })
@@ -614,6 +618,7 @@ impl RuleExecutor {
         tracing: bool,
         remaining_call_depth: usize,
         resolver: Option<&dyn super::RuleSetResolver>,
+        ruleset_name: &str,
     ) -> Result<(Context, Vec<StepTrace>)> {
         let mut ctx = Context::new(input);
         let mut frames: Vec<StepTrace> = Vec::new();
@@ -672,6 +677,7 @@ impl RuleExecutor {
                     tracing,
                     remaining_call_depth - 1,
                     resolver,
+                    ruleset_name,
                 )?;
                 let dur = step_start
                     .map(|t| t.elapsed().as_micros() as u64)
@@ -712,6 +718,7 @@ impl RuleExecutor {
                     field_missing,
                     remaining_call_depth,
                     resolver,
+                    ruleset_name,
                 )?;
                 (r, t.elapsed().as_micros() as u64, None, None)
             } else {
@@ -722,6 +729,7 @@ impl RuleExecutor {
                         field_missing,
                         remaining_call_depth,
                         resolver,
+                        ruleset_name,
                     )?,
                     0,
                     None,
@@ -879,6 +887,7 @@ impl RuleExecutor {
         table: &DecisionTable,
         ctx: &mut Context,
         field_missing: &FieldMissingBehavior,
+        ruleset_name: &str,
     ) -> Result<()> {
         let matches = |row: &CompiledTableRow, ctx: &Context| match &row.condition {
             None => Ok(true),
@@ -896,8 +905,8 @@ impl RuleExecutor {
                 }
                 let outputs = chosen.ok_or_else(|| {
                     OrdoError::eval_error(format!(
-                        "No matching row in decision table '{}' and no default",
-                        step.id
+                        "No matching row in decision table '{}' of ruleset '{}' and no default",
+                        step.id, ruleset_name
                     ))
                 })?;
                 let values = outputs

@@ -268,6 +268,8 @@ export interface RuleSetConfig {
   enableTrace?: boolean;
   /** Timeout in milliseconds */
   timeout?: number;
+  /** Report a decision table without a default row as an error in `ordo validate` */
+  requireDefault?: boolean;
   /** Arbitrary string metadata (persisted via engine config.metadata) */
   metadata?: Record<string, string>;
 }

@@ -62,6 +62,7 @@ impl TryFrom<StudioRuleSet> for RuleSet {
                     .map_err(|e| ConvertError::InvalidInputSchema(e.to_string()))?,
                 _ => Vec::new(),
             },
+            require_default: s.config.require_default.unwrap_or(false),
         };
 
         let mut steps: FastMap<String, Step> = FastMap::new();
@@ -447,6 +448,7 @@ mod tests {
             input_schema: None,
             output_schema: None,
             metadata: Default::default(),
+            require_default: None,
         }
     }
 
@@ -462,6 +464,29 @@ mod tests {
                 message: None,
                 output: vec![],
             },
+        }
+    }
+
+    #[test]
+    fn require_default_is_read_in_both_spellings_and_carried_back() {
+        for key in ["requireDefault", "require_default"] {
+            let studio: StudioRuleSet = serde_json::from_value(serde_json::json!({
+                "config": {"name": "t", key: true},
+                "startStepId": "done",
+                "steps": [{"id": "done", "name": "done", "type": "terminal", "code": "OK"}]
+            }))
+            .unwrap();
+            // What `ordo fmt`, `push` and the platform write back.
+            let saved = serde_json::to_value(&studio).unwrap();
+            assert_eq!(saved["config"]["requireDefault"], true, "{key}");
+
+            let engine: RuleSet = studio.try_into().unwrap();
+            assert!(engine.config.require_default, "{key}");
+            let engine_json = engine.to_json().unwrap();
+            assert!(engine_json.contains("\"require_default\": true"), "{key}");
+
+            let back = crate::engine_to_studio(&RuleSet::from_json(&engine_json).unwrap());
+            assert_eq!(back.config.require_default, Some(true), "{key}");
         }
     }
 

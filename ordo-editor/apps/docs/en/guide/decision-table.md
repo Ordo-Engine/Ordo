@@ -68,6 +68,18 @@ A literal (`0.15`, `"Gold"`, `null`, an array or an object), or `"= <expression>
 
 With `collect` and no match, outputs are `[]`, `sum` and `count` are `0`, and `min` and `max` are `null`.
 
+### Require a default row
+
+`ordo validate` and `ordo lint` warn about a `first` table that has neither a `default` nor a row that matches everything. To make it an error, set `requireDefault` in the ruleset's config (`require_default` works too):
+
+```json
+"config": { "name": "fees", "version": "1.0.0", "requireDefault": true }
+```
+
+The setting only affects these checks, not execution.
+
+### Add up matching rows
+
 Adding up risk points from every row that matches:
 
 ```json

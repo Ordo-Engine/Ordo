@@ -24,6 +24,8 @@ pub(crate) struct RulesetReport {
     pub ruleset: String,
     pub ok: bool,
     pub errors: Vec<ValidationError>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<ValidationError>,
 }
 
 #[derive(Serialize)]
@@ -83,6 +85,12 @@ pub fn run(args: ValidateArgs, json: bool) -> Result<()> {
                     }
                 }
             }
+            for w in &r.warnings {
+                match &w.step_id {
+                    Some(s) => println!("    warning [{}] {}", s, w.message),
+                    None => println!("    warning: {}", w.message),
+                }
+            }
         }
         if names.is_empty() {
             println!("(no rulesets found)");
@@ -101,12 +109,14 @@ pub(crate) fn validate_one(
     concepts: &[ordo_studio_format::ConceptDefinition],
 ) -> RulesetReport {
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
 
     let studio = match project.load_studio(name) {
         Ok(s) => s,
         Err(e) => {
             return RulesetReport {
                 ruleset: name.to_string(),
+                warnings: Vec::new(),
                 ok: false,
                 errors: vec![ValidationError {
                     step_id: None,
@@ -128,6 +138,7 @@ pub(crate) fn validate_one(
             });
             return RulesetReport {
                 ruleset: name.to_string(),
+                warnings: Vec::new(),
                 ok: false,
                 errors,
             };
@@ -139,6 +150,7 @@ pub(crate) fn validate_one(
             });
             return RulesetReport {
                 ruleset: name.to_string(),
+                warnings: Vec::new(),
                 ok: false,
                 errors,
             };
@@ -153,6 +165,7 @@ pub(crate) fn validate_one(
         });
         return RulesetReport {
             ruleset: name.to_string(),
+            warnings: Vec::new(),
             ok: false,
             errors,
         };
@@ -202,10 +215,25 @@ pub(crate) fn validate_one(
         }
     }
 
+    // test inputs rarely reach the input no row matches: warn, or fail when
+    // the ruleset opts in with `requireDefault`
+    for step_id in engine.tables_without_default() {
+        let item = ValidationError {
+            step_id: Some(step_id),
+            message: "decision table has no `default` row: an input that matches no row fails at run time".to_string(),
+        };
+        if engine.config.require_default {
+            errors.push(item);
+        } else {
+            warnings.push(item);
+        }
+    }
+
     RulesetReport {
         ruleset: name.to_string(),
         ok: errors.is_empty(),
         errors,
+        warnings,
     }
 }
 
@@ -228,6 +256,7 @@ fn validate_catalog_file(
         Err(e) => {
             return Ok(Some(RulesetReport {
                 ruleset: label.to_string(),
+                warnings: Vec::new(),
                 ok: false,
                 errors: vec![ValidationError {
                     step_id: None,
@@ -245,6 +274,7 @@ fn validate_catalog_file(
         .collect::<Vec<_>>();
     Ok(Some(RulesetReport {
         ruleset: label.to_string(),
+        warnings: Vec::new(),
         ok: errors.is_empty(),
         errors,
     }))

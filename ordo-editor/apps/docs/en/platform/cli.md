@@ -57,6 +57,7 @@ AGENTS.md              notes for coding agents
 - Every `next_step`, sub-rule and entry step exists.
 - With an [input schema](/en/guide/rule-structure#input-schema), rules only read declared fields.
 - Every `$name` is set somewhere: by an action, a decision table, a call result or a sub-rule output. In a condition, an unset variable is no error at run time: the comparison is just false, so a typo quietly changes the result. `$data` and names tested with `exists($name)` are not reported. If your service sends an input field whose name starts with `$`, declare it in the input schema. A sub-rule sees its bindings and its own variables, not the caller's.
+- A `first` decision table has a `default` row, or a row that matches everything. This is a warning and does not fail the command, unless the ruleset sets [`requireDefault`](/en/guide/decision-table#require-a-default-row).
 
 ## Sync with the platform
 

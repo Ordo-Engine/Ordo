@@ -54,6 +54,11 @@ pub struct RuleSetConfig {
     /// Declared input fields, checked before execution (empty = no check)
     #[serde(default, alias = "inputSchema", skip_serializing_if = "Vec::is_empty")]
     pub input_schema: Vec<InputField>,
+
+    /// Report a decision table that can fail for lack of a `default` row as an
+    /// error in `ordo validate` instead of a warning. Execution is the same.
+    #[serde(default, alias = "requireDefault", skip_serializing_if = "is_false")]
+    pub require_default: bool,
 }
 
 fn default_version() -> String {
@@ -78,6 +83,10 @@ pub(super) fn step_label(graph: Option<&str>, step_id: &str) -> String {
         Some(graph) => format!("{graph}/{step_id}"),
         None => step_id.to_string(),
     }
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// Field missing behavior
@@ -123,6 +132,7 @@ impl RuleSet {
                 enable_trace: false,
                 metadata: HashMap::new(),
                 input_schema: Vec::new(),
+                require_default: false,
             },
             steps: FastMap::new(),
             sub_rules: FastMap::new(),
@@ -177,6 +187,25 @@ impl RuleSet {
             }
         }
         names
+    }
+
+    /// Decision tables that fail at run time on an input no row matches, by the
+    /// step id diagnostics report (`<graph>/<step>` inside a sub-rule).
+    pub fn tables_without_default(&self) -> Vec<String> {
+        let graphs = self.sub_rules.iter().map(|(n, g)| (Some(n), &g.steps));
+        let mut found: Vec<(Option<&String>, &String)> = std::iter::once((None, &self.steps))
+            .chain(graphs)
+            .flat_map(|(graph, steps)| steps.iter().map(move |(id, step)| (graph, id, step)))
+            .filter(|(_, _, step)| {
+                matches!(&step.kind, StepKind::DecisionTable(t) if t.can_fail_without_match())
+            })
+            .map(|(graph, id, _)| (graph, id))
+            .collect();
+        found.sort();
+        found
+            .into_iter()
+            .map(|(graph, id)| step_label(graph.map(String::as_str), id))
+            .collect()
     }
 
     /// Get entry step

@@ -213,6 +213,14 @@ impl From<DecisionTable> for DecisionTableSource {
 }
 
 impl DecisionTable {
+    /// Whether an input can match no row and make the step fail: hit policy
+    /// `first` without a `default` and without a row that matches anything.
+    pub fn can_fail_without_match(&self) -> bool {
+        self.hit_policy == HitPolicy::First
+            && self.default.is_none()
+            && self.compiled_rules.iter().all(|r| r.condition.is_some())
+    }
+
     /// Every compiled expression in the table (conditions, outputs, default)
     pub fn expressions(&self) -> impl Iterator<Item = &Expr> {
         self.compiled_rules
@@ -389,6 +397,22 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn only_a_first_table_without_a_catch_all_can_fail() {
+        let can_fail = |fields: &str, when: &str| {
+            table(&format!(
+                r#"{{{fields} "inputs": ["x"], "outputs": ["y"],
+                    "rules": [{{"when": [{when}], "then": [1]}}], "next_step": "n"}}"#
+            ))
+            .unwrap()
+            .can_fail_without_match()
+        };
+        assert!(can_fail("", r#"">= 1""#));
+        assert!(!can_fail(r#""default": [0],"#, r#"">= 1""#));
+        assert!(!can_fail(r#""hit_policy": "collect","#, r#"">= 1""#));
+        assert!(!can_fail("", r#""*""#));
     }
 
     #[test]

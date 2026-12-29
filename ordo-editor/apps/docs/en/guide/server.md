@@ -124,6 +124,14 @@ ordo-server --rules-dir ./rules --audit-dir ./audit --audit-sample-rate 10
 
 Events: `server_started`, `server_stopped`, `rule_created`, `rule_updated`, `rule_deleted`, `rule_rollback`, `rule_executed` (sampled) and `sample_rate_changed`. `--audit-sample-rate` is a percentage of executions, default 10. Change it at runtime with `PUT /api/v1/config/audit-sample-rate` and `{"sample_rate": 50}`.
 
+Changes to rules and to the sample rate also have an `operator` when the request names one, in `X-Operator` or else in `X-Forwarded-User` (up to 128 characters):
+
+```bash
+curl -X DELETE localhost:8080/api/v1/rulesets/discount -H 'X-Operator: alice'
+```
+
+The caller writes these headers, and Ordo does not check them. Treat `operator` as an identity only when the server can be reached solely through a proxy that signs users in and overwrites or removes both headers on every request. Otherwise it is only a note.
+
 ## Access
 
 Ordo is meant for internal networks, so nothing is locked by default. What you can turn on:

@@ -124,6 +124,14 @@ ordo-server --rules-dir ./rules --audit-dir ./audit --audit-sample-rate 10
 
 事件有 `server_started`、`server_stopped`、`rule_created`、`rule_updated`、`rule_deleted`、`rule_rollback`、`rule_executed`（抽样）和 `sample_rate_changed`。`--audit-sample-rate` 是记录执行的百分比，默认 10。运行时可以用 `PUT /api/v1/config/audit-sample-rate` 加 `{"sample_rate": 50}` 修改。
 
+修改规则和采样率的记录里还可以有 `operator`（操作人）。它取自请求头 `X-Operator`，没有时取 `X-Forwarded-User`，最多 128 个字符：
+
+```bash
+curl -X DELETE localhost:8080/api/v1/rulesets/discount -H 'X-Operator: alice'
+```
+
+这两个请求头由调用方填写，Ordo 不做验证。只有当服务只能经过一个可信代理访问，并且代理会验证用户登录、在每个请求上覆盖或去掉这两个头时，才能把 `operator` 当作身份。否则它只是一条备注。
+
 ## 访问控制
 
 Ordo 面向内网，所以默认什么都不锁。可以开启的有：

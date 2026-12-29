@@ -467,3 +467,31 @@ async fn test_readiness_reports_open_reload_errors() {
     let (_, body) = get_request(&app, "/healthz/ready").await;
     assert_eq!(body["sync"]["last_reload_error"], Value::Null);
 }
+
+#[test]
+fn operator_from_headers_reads_x_operator_and_forwarded_user() {
+    let operator = |headers: &[(&'static str, &str)]| {
+        let mut map = axum::http::HeaderMap::new();
+        for (name, value) in headers {
+            let value = axum::http::HeaderValue::from_bytes(value.as_bytes()).unwrap();
+            map.insert(*name, value);
+        }
+        api::operator_from_headers(&map)
+    };
+    let both = [("x-operator", "alice"), ("x-forwarded-user", "bob")];
+    assert_eq!(operator(&both).as_deref(), Some("alice"));
+    assert_eq!(operator(&both[1..]).as_deref(), Some("bob"));
+    assert_eq!(operator(&[]), None);
+
+    // An empty header does not hide the other one.
+    let empty = [("x-operator", "  "), ("x-forwarded-user", "bob")];
+    assert_eq!(operator(&empty).as_deref(), Some("bob"));
+
+    // Names in any script are kept, long values are cut.
+    assert_eq!(operator(&[("x-operator", "张三")]).as_deref(), Some("张三"));
+    let long = "é".repeat(1000);
+    assert_eq!(
+        operator(&[("x-operator", &long)]),
+        Some("é".repeat(api::MAX_OPERATOR_CHARS))
+    );
+}

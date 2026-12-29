@@ -716,7 +716,6 @@ impl PlatformStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::release::ReleaseContent;
 
     #[test]
     fn stale_expected_seq_is_a_conflict() {

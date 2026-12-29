@@ -1,0 +1,47 @@
+name: Dependency audit
+
+# New advisories are published against dependencies nobody touched, so a PR is
+# only audited when it changes dependencies. The daily run catches the rest.
+on:
+  push:
+    branches: [main, develop]
+    paths: &dependency-files
+      - '**/Cargo.toml'
+      - 'Cargo.lock'
+      - 'deny.toml'
+      - '.github/workflows/audit.yml'
+  pull_request:
+    branches: [main, develop]
+    paths: *dependency-files
+  schedule:
+    - cron: '37 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  deny:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses bans sources
+
+  report:
+    name: Report
+    needs: deny
+    if: always() && github.event_name == 'schedule'
+    permissions:
+      actions: read
+      issues: write
+    uses: ./.github/workflows/report-result.yml
+    with:
+      check: Dependency audit
+      passed: ${{ needs.deny.result == 'success' }}

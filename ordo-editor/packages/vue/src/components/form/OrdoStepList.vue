@@ -175,7 +175,7 @@ function addStepToGroup(type: 'decision' | 'action' | 'terminal' | 'sub_rule', g
     case 'terminal':
       newStep = StepFactory.terminal({ id, name: t('step.terminal'), code: 'RESULT' });
       break;
-    case 'sub_rule':
+    case 'sub_rule': {
       const firstAsset =
         props.managedSubRules.find((asset) => asset.scope === 'project') ??
         props.managedSubRules[0];
@@ -192,6 +192,7 @@ function addStepToGroup(type: 'decision' | 'action' | 'terminal' | 'sub_rule', g
         nextStepId: '',
       });
       break;
+    }
   }
 
   let newGroups = groups.value;

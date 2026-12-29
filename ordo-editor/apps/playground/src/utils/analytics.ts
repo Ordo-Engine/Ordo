@@ -29,7 +29,8 @@ export function initAnalytics(): void {
   // }
 
   try {
-    // PostHog snippet
+    // PostHog snippet, kept as published
+    /* eslint-disable no-var, prefer-rest-params */
     (function (t: Document, e: any) {
       var n: number, p: HTMLScriptElement, r: HTMLScriptElement | null;
       if (!e.__SV && !(window.posthog && window.posthog.__loaded)) {
@@ -85,6 +86,7 @@ export function initAnalytics(): void {
         e.__SV = 1;
       }
     })(document, window.posthog || []);
+    /* eslint-enable no-var, prefer-rest-params */
 
     // Initialize PostHog
     window.posthog.init(POSTHOG_KEY, {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, toRaw, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { isSupportedHitPolicy } from '@ordo-engine/editor-core';
@@ -23,7 +23,6 @@ import { redoIndex, rulesetContentKey, savedDraftIndex, undoIndex } from '@/util
 import { stripVersionSuffix } from '@/utils/ruleset-version';
 import type {
   AppendRulesetHistoryEntry,
-  DraftConflictResponse,
   FactDataType,
   RulesetHistoryEntry,
   RulesetHistorySource,
@@ -33,7 +32,6 @@ import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next';
 import {
   OrdoFlowEditor,
   OrdoDecisionTable,
-  createEmptyFlowDocument,
   createEmptyTableDocument,
   documentToRuleSet,
   decompileStepsToTable,

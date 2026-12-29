@@ -1,0 +1,118 @@
+name: Web
+
+# Checks for ordo-editor/ (Studio, Playground and the shared packages). The build
+# steps match deploy-studio.yml and deploy-playground.yml; keep them in step.
+on:
+  push:
+    branches: [main, develop]
+    paths: &web-files
+      - 'ordo-editor/**'
+      - '!ordo-editor/**/*.md'
+      # Compiled into @ordo-engine/wasm
+      - 'crates/ordo-wasm/**'
+      - 'crates/ordo-core/**'
+      - 'crates/ordo-derive/**'
+      - 'crates/ordo-studio-format/**'
+      - 'Cargo.lock'
+      - '.github/workflows/web.yml'
+  pull_request:
+    branches: [main, develop]
+    paths: *web-files
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: ordo-editor
+
+jobs:
+  check:
+    name: Web check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 8
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: ordo-editor/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Lint
+        if: '!cancelled()'
+        run: pnpm lint
+
+      - name: Typecheck
+        if: '!cancelled()'
+        run: pnpm typecheck
+
+  build:
+    name: Web test and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-wasm-
+
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --locked
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 8
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: ordo-editor/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Also builds the WASM package, which the Playground build needs.
+      - name: Build Studio
+        run: pnpm --filter @ordo-engine/studio build
+
+      - name: Build Playground
+        if: '!cancelled()'
+        run: pnpm --filter @ordo-engine/playground build
+        env:
+          GITHUB_PAGES: 'true'
+
+      - name: Test
+        if: '!cancelled()'
+        run: pnpm test

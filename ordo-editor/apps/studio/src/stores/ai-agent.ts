@@ -10,7 +10,7 @@
  * (publish, deleting a ruleset file) pause the loop for explicit user approval.
  */
 import { defineStore } from 'pinia';
-import { ref, computed, reactive, toRaw } from 'vue';
+import { ref, computed, reactive } from 'vue';
 import type { RuleSet } from '@ordo-engine/editor-core';
 import { aiApi, rulesetDraftApi, testApi } from '@/api/platform-client';
 import type { AiChatMessage, AiProviderOption, AiToolCall } from '@/api/ai-types';

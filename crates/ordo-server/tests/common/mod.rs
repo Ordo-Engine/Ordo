@@ -1,7 +1,6 @@
 //! Common test utilities
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use ordo_core::prelude::*;
 use tokio::sync::RwLock;
@@ -386,19 +385,4 @@ impl OrdoService for OrdoGrpcServiceImpl {
             uptime_seconds: self.start_time.elapsed().as_secs(),
         }))
     }
-}
-
-/// Wait for gRPC server to be available over TCP
-#[allow(dead_code)]
-pub async fn wait_for_server(addr: &str) {
-    for _ in 0..50 {
-        if ordo_grpc::ordo_service_client::OrdoServiceClient::connect(addr.to_string())
-            .await
-            .is_ok()
-        {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("Server did not start in time");
 }

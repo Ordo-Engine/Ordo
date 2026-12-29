@@ -55,7 +55,6 @@ import type {
   SaveSubRuleAssetRequest,
   SubRuleAsset,
   SubRuleAssetMeta,
-  SubRuleScope,
   TemplateDetail,
   TemplateMetadata,
   TestCase,

@@ -19,11 +19,17 @@ module.exports = {
   },
   plugins: ['@typescript-eslint'],
   rules: {
-    '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+    '@typescript-eslint/no-unused-vars': [
+      'error',
+      { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+    ],
     '@typescript-eslint/explicit-function-return-type': 'off',
     '@typescript-eslint/no-explicit-any': 'warn',
     'vue/multi-word-component-names': 'off',
+    // TypeScript already reports undefined names, and knows the declared globals
+    'no-undef': 'off',
+    // Only a problem before ES2015
+    'no-inner-declarations': 'off',
   },
   ignorePatterns: ['dist', 'node_modules', '*.d.ts'],
 };
-

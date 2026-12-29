@@ -18,7 +18,7 @@ A release request names the rulesets, their versions and the target environment.
 
 Submitting fixes what will be released: the rule, and the sub-rules and concepts it uses. Editing those later does not affect the request, and its page lists what was edited and left out.
 
-Within an environment, a version number stands for one content. When only a concept or sub-rule changed and the number stayed the same, submitting or publishing moves it to the next free number, and the page says so.
+Each version of a rule identifies one snapshot in its environment. When only a concept or sub-rule changed and the number stayed the same, submitting or publishing moves it to the next free number, and the page says so.
 
 Release policies decide who must approve. A policy applies to a project or an environment and sets:
 
@@ -34,6 +34,8 @@ Everyone on the approver list is notified and can approve or reject, with a reas
 After approval, run the release. The platform sends the rules to the engines bound to that environment, batch by batch, and shows progress live. A running release can be paused, resumed or rolled back.
 
 Rolling back returns the environment to the version it ran before that release, with the sub-rules and concepts it used then. Redeploying from the release history does the same. The rollback is recorded like any other step, so history keeps every change.
+
+Older records may lack the original concepts or sub-rules. Studio flags these records. Executing, rolling back or redeploying them uses current definitions for any missing content, so the result may differ from the original.
 
 ## Tests and releases
 

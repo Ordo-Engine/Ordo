@@ -485,7 +485,7 @@ async fn enqueue_publish_release(
             .map_err(PlatformError::Internal)?
         {
             let entry = RulesetHistoryEntry {
-                id: Uuid::new_v4().to_string(),
+                id: deployment_id.to_string(),
                 ruleset_name: ruleset_name.to_string(),
                 action: format!("published to {}", env.name),
                 source: RulesetHistorySource::Publish,

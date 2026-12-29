@@ -51,9 +51,13 @@ const newer = computed(() => byId(to.value));
 const liveIn = computed(() => {
   const result = new Map<string, string[]>();
   for (const item of liveDeployments(deployments.value)) {
-    const entry = versions.value.find(
-      (v) => v.entry.source === 'publish' && v.version === stripVersionSuffix(item.version)
-    )?.entry;
+    const entry =
+      byId(item.id)?.entry ??
+      (item.concepts == null
+        ? versions.value.find(
+            (v) => v.entry.source === 'publish' && v.version === stripVersionSuffix(item.version)
+          )?.entry
+        : undefined);
     if (!entry) continue;
     const name = item.environment_name ?? '';
     result.set(entry.id, [...(result.get(entry.id) ?? []), name].filter(Boolean));
@@ -70,11 +74,16 @@ const diff = computed(() => {
   );
 });
 
-/** Drafts don't fix their concepts; what was released does. */
-const releasedConcepts = ({ entry, version }: Version) =>
-  entry.source === 'publish'
-    ? deployments.value.find((d) => stripVersionSuffix(d.version) === version)?.concepts
-    : null;
+// The same version can mean different things in two environments.
+const releasedConcepts = ({ entry }: Version) =>
+  entry.source === 'publish' ? deployments.value.find((d) => d.id === entry.id)?.concepts : null;
+const legacy = (v: Version) =>
+  v.entry.source === 'publish' &&
+  deployments.value.length < DEPLOYMENT_LIMIT &&
+  deployments.value.some(
+    (d) => d.concepts === null && stripVersionSuffix(d.version) === v.version
+  ) &&
+  !releasedConcepts(v);
 const concepts = computed(() => {
   const before = older.value && releasedConcepts(older.value);
   const after = newer.value && releasedConcepts(newer.value);
@@ -263,6 +272,7 @@ async function restore(name: string, target: Version) {
               {{ [t('workbench.live'), ...liveIn.get(v.entry.id)!].join(' · ') }}
             </em>
             <p>{{ what(v) }}</p>
+            <p v-if="legacy(v)">{{ t('deployments.notFrozen') }}</p>
             <p>{{ who(v) }} · {{ formatDateTime(v.entry.created_at, locale) }}</p>
           </div>
         </article>

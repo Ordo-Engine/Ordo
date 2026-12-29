@@ -566,6 +566,13 @@ async fn edits_after_approval_are_not_released() {
             request.request_snapshot.target_ruleset_snapshot.as_ref()
         );
         assert!(!w.has_history(&request, "content_not_frozen").await);
+        let history = w
+            .state
+            .store
+            .get_ruleset_history(ORG, PROJECT, RULESET)
+            .await
+            .unwrap();
+        assert!(history.iter().any(|entry| entry.id == live.id));
     })
     .await;
 }

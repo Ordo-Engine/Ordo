@@ -1726,7 +1726,8 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
     }
 
     let entry = RulesetHistoryEntry {
-        id: Uuid::new_v4().to_string(),
+        // Link history to this deployment even when another environment uses the same version.
+        id: publish_deployment_id.unwrap_or(deployment.id),
         ruleset_name: ruleset_name.clone(),
         action: format!("released to {}", env.name),
         source: RulesetHistorySource::Publish,
@@ -2512,7 +2513,7 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
         .await;
 
     let entry = RulesetHistoryEntry {
-        id: Uuid::new_v4().to_string(),
+        id: deployment.id,
         ruleset_name: ruleset_name.clone(),
         action: format!("rolled back in {}", env.name),
         source: RulesetHistorySource::Publish,

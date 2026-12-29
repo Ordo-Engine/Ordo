@@ -52,7 +52,7 @@ Conventions in the tables below:
 | `ORDO_WATCH_RULES` | `false` | Watch `ORDO_RULES_DIR` for live reload (requires `ORDO_RULES_DIR`). |
 | `ORDO_NATS_URL` | — | NATS server URL (e.g. `nats://nats:4222`). Enables JetStream rule sync. Requires the `nats-sync` build feature. |
 | `ORDO_NATS_SUBJECT_PREFIX` | `ordo.rules` | Subject prefix for sync events (stream `ordo-rules`, subjects `ordo.rules.>`). |
-| `ORDO_INSTANCE_ID` | auto | Stable instance ID for NATS consumer naming. Defaults to `hostname:port`, else random hex. |
+| `ORDO_INSTANCE_ID` | auto | Stable instance ID for NATS consumer naming. Defaults to `hostname:port`, else random hex. Set it when the hostname changes on every deploy (containers): with a new ID the engine reads the whole stream again. |
 
 ### Multi-tenancy
 

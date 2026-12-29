@@ -445,8 +445,10 @@ async fn test_readiness_reports_open_reload_errors() {
     let good_tenants = std::fs::read(&tenants).unwrap();
     std::fs::write(&tenants, "{").unwrap();
     std::fs::write(dir.path().join("fees.json"), "{").unwrap();
-    let (status, _) = post_json(&app, "/api/v1/admin/reload", &json!({})).await;
+    let (status, body) = post_json(&app, "/api/v1/admin/reload", &json!({})).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "partial");
+    assert_eq!(body["failed"].as_array().unwrap().len(), 2);
     let (status, body) = get_request(&app, "/healthz/ready").await;
     assert_eq!(status, StatusCode::OK, "previous rules keep running");
     assert_eq!(body["sync"]["reload_error_count"], 2);

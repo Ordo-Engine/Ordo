@@ -272,6 +272,15 @@ impl WalManager {
         Ok(())
     }
 
+    /// Close an operation whose disk write failed and was reported as failed, so
+    /// the next start does not carry it out after all.
+    pub fn abort(&self, seq: u64, op: &WalOpKind, tenant_id: &str, name: &str) {
+        // The log has no separate state for this: `Committed` means "nothing to replay".
+        if let Err(e) = self.commit(seq, op, tenant_id, name) {
+            warn!(seq, tenant_id, name, error = %e, "Could not close a failed WAL entry");
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Private helpers
     // -----------------------------------------------------------------------
@@ -350,6 +359,10 @@ pub struct PendingOps {
 
 /// Scan all segments and collect operations that have a `Prepared` entry but
 /// no corresponding `Committed` entry.
+///
+/// Only the newest operation on a rule counts. An older one that never committed
+/// (its disk write failed) has been overtaken, and replaying it would put the old
+/// content back over the new.
 pub fn scan_pending(wal: &WalManager) -> io::Result<PendingOps> {
     let entries = wal.read_all_entries()?;
 
@@ -359,37 +372,23 @@ pub fn scan_pending(wal: &WalManager) -> io::Result<PendingOps> {
         .map(|e| e.seq)
         .collect();
 
-    let mut puts: HashMap<(String, String), WalEntry> = HashMap::new();
-    let mut deletes: HashMap<(String, String), WalEntry> = HashMap::new();
-
-    for entry in &entries {
-        if entry.state != WalEntryState::Prepared || committed.contains(&entry.seq) {
+    let mut newest: HashMap<(String, String), WalEntry> = HashMap::new();
+    for entry in entries {
+        if entry.state != WalEntryState::Prepared {
             continue;
         }
         let key = (entry.tenant_id.clone(), entry.name.clone());
-        match entry.op {
-            WalOpKind::Put => {
-                puts.insert(key, entry.clone());
-            }
-            WalOpKind::Delete => {
-                deletes.remove(&key); // a pending put may have been overwritten by a delete
-                deletes.insert(key, entry.clone());
-            }
-        }
+        // Entries come in the order they were written.
+        newest.insert(key, entry);
     }
 
-    // If a key appears in both puts and deletes, the most recent operation wins.
-    // Remove any put whose (tenant, name) also has a pending delete with higher seq.
-    puts.retain(|k, put_entry| {
-        if let Some(del_entry) = deletes.get(k) {
-            del_entry.seq < put_entry.seq
-        } else {
-            true
-        }
-    });
+    let (puts, deletes): (Vec<WalEntry>, Vec<WalEntry>) = newest
+        .into_values()
+        .filter(|e| !committed.contains(&e.seq))
+        .partition(|e| e.op == WalOpKind::Put);
 
     let pending_puts = puts
-        .into_values()
+        .into_iter()
         .filter_map(|e| {
             let json = e.ruleset_json?;
             let crc = e.crc32?;
@@ -404,7 +403,7 @@ pub fn scan_pending(wal: &WalManager) -> io::Result<PendingOps> {
         .collect();
 
     let pending_deletes = deletes
-        .into_values()
+        .into_iter()
         .map(|e| PendingDelete {
             seq: e.seq,
             tenant_id: e.tenant_id,
@@ -723,5 +722,35 @@ mod tests {
             "put should be superseded by delete"
         );
         assert_eq!(pending.deletes.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_write_does_not_come_back_over_a_newer_one() {
+        let tmp = TempDir::new().unwrap();
+        let wal = open_wal(tmp.path());
+
+        // The first write failed on disk, the second went through.
+        wal.prepare(WalOpKind::Put, "t", "r", Some(r#"{"x":"old"}"#))
+            .unwrap();
+        let newer = wal
+            .prepare(WalOpKind::Put, "t", "r", Some(r#"{"x":"new"}"#))
+            .unwrap();
+        wal.commit(newer, &WalOpKind::Put, "t", "r").unwrap();
+
+        let pending = scan_pending(&wal).unwrap();
+        assert!(pending.puts.is_empty());
+        assert!(pending.deletes.is_empty());
+    }
+
+    #[test]
+    fn an_aborted_write_is_not_replayed() {
+        let tmp = TempDir::new().unwrap();
+        let wal = open_wal(tmp.path());
+
+        let seq = wal.prepare(WalOpKind::Put, "t", "r", Some("{}")).unwrap();
+        wal.abort(seq, &WalOpKind::Put, "t", "r");
+
+        assert!(scan_pending(&wal).unwrap().puts.is_empty());
+        assert_eq!(wal.pending_entry_count(), 0);
     }
 }

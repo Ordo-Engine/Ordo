@@ -8,18 +8,19 @@
 //! - Publish failures are logged but never block the write path (graceful degradation).
 //! - Readers use a durable consumer so they can resume from the last acked sequence
 //!   after a restart or network blip.
-//! - Echo suppression: each message carries an `instance_id`; the subscriber skips
-//!   messages from its own instance.
+//! - Echo suppression: each message carries an `instance_id`; the subscriber does not
+//!   apply messages from its own instance again.
+//! - Messages can be delivered again and out of order; [`SyncApplier`] goes by their
+//!   place in the stream, so the newest content stays.
 
 use crate::metrics;
-use crate::store::RuleStore;
+use crate::sync::apply::{Delivery, Handled, SyncApplier};
 use crate::sync::event::{SyncEvent, SyncMessage};
-use crate::tenant::TenantManager;
+use crate::sync::positions::StreamState;
 use async_nats::jetstream::{self, consumer::PullConsumer, stream::RetentionPolicy};
 use std::io;
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, watch, RwLock};
+use tokio::sync::{mpsc, watch};
 use tracing::{debug, error, info, warn};
 use url::Url;
 
@@ -35,6 +36,9 @@ const PULL_BATCH_SIZE: usize = 100;
 
 /// Max wait time for a pull batch before returning what's available.
 const PULL_BATCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long to wait before a message that could not be handled is delivered again.
+const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 // ─── Publisher (Writer side) ──────────────────────────────────────────────────
 
@@ -141,9 +145,7 @@ pub struct NatsSubscriber {
     jetstream: jetstream::Context,
     subject_prefix: String,
     instance_id: String,
-    server_id: String,
-    store: Arc<RwLock<RuleStore>>,
-    tenant_manager: Arc<TenantManager>,
+    applier: SyncApplier,
 }
 
 impl NatsSubscriber {
@@ -152,18 +154,14 @@ impl NatsSubscriber {
         jetstream: jetstream::Context,
         subject_prefix: String,
         instance_id: String,
-        server_id: String,
-        store: Arc<RwLock<RuleStore>>,
-        tenant_manager: Arc<TenantManager>,
+        applier: SyncApplier,
     ) -> Self {
         Self {
             consumer,
             jetstream,
             subject_prefix,
             instance_id,
-            server_id,
-            store,
-            tenant_manager,
+            applier,
         }
     }
 
@@ -228,21 +226,29 @@ impl NatsSubscriber {
                 }
             };
 
-            // Echo suppression — skip our own events.
-            if sync_msg.instance_id == self.instance_id {
-                debug!("Skipping own sync event");
-                if let Err(e) = msg.ack().await {
-                    warn!("Failed to ack own message: {}", e);
+            let delivery = match msg.info() {
+                Ok(info) => Delivery {
+                    sequence: info.stream_sequence,
+                    age: Duration::from_secs(
+                        chrono::Utc::now()
+                            .timestamp()
+                            .saturating_sub(info.published.unix_timestamp())
+                            .max(0) as u64,
+                    ),
+                },
+                Err(e) => {
+                    warn!("NATS message without JetStream metadata: {}", e);
+                    continue;
                 }
-                continue;
-            }
+            };
+            let own = sync_msg.instance_id == self.instance_id;
 
-            if self.apply_event(&sync_msg.event).await {
+            if self.process(&sync_msg.event, own, delivery).await {
                 if let Err(e) = msg.ack().await {
                     warn!("Failed to ack sync message: {}", e);
                 }
             } else if let Err(e) = msg
-                .ack_with(async_nats::jetstream::AckKind::Nak(None))
+                .ack_with(jetstream::AckKind::Nak(Some(RETRY_DELAY)))
                 .await
             {
                 warn!("Failed to nack sync message: {}", e);
@@ -252,271 +258,32 @@ impl NatsSubscriber {
         Ok(())
     }
 
-    async fn apply_event(&self, event: &SyncEvent) -> bool {
-        match event {
-            SyncEvent::RulePut {
-                tenant_id,
-                name,
-                ruleset_json,
-                version,
-                release_execution_id,
-                target_server_ids,
-            } => {
-                self.apply_rule_put(
-                    tenant_id,
-                    name,
-                    ruleset_json,
-                    version,
-                    release_execution_id.as_deref(),
-                    target_server_ids.as_deref(),
+    /// Returns `false` when the message has to be delivered again.
+    async fn process(&self, event: &SyncEvent, own: bool, delivery: Delivery) -> bool {
+        let handled = if own {
+            self.applier.handle_own(event, delivery).await
+        } else {
+            self.applier.handle(event, delivery).await
+        };
+        match handled {
+            Handled::Done => true,
+            Handled::Retry => false,
+            Handled::Report { feedback, due } => {
+                if let Err(e) = publish_immediate(
+                    &self.jetstream,
+                    &self.subject_prefix,
+                    &self.instance_id,
+                    feedback,
                 )
                 .await
-            }
-            SyncEvent::RuleDeleted { tenant_id, name } => {
-                self.apply_rule_deleted(tenant_id, name).await
-            }
-            SyncEvent::TenantUpsert {
-                tenant_id,
-                name,
-                enabled,
-            } => self.apply_tenant_upsert(tenant_id, name, *enabled).await,
-            SyncEvent::TenantDeleted { tenant_id } => self.apply_tenant_deleted(tenant_id).await,
-            SyncEvent::TenantConfigChanged { config_json } => {
-                self.apply_tenant_config_changed(config_json).await
-            }
-            SyncEvent::ServerRegistered { .. }
-            | SyncEvent::ServerHeartbeat { .. }
-            | SyncEvent::ServerExecutionStats { .. }
-            | SyncEvent::ReleaseExecutionAck { .. }
-            | SyncEvent::ReleaseExecutionFailed { .. } => true,
-        }
-    }
-
-    async fn apply_rule_put(
-        &self,
-        tenant_id: &str,
-        name: &str,
-        ruleset_json: &str,
-        version: &str,
-        release_execution_id: Option<&str>,
-        target_server_ids: Option<&[String]>,
-    ) -> bool {
-        if let Some(targets) = target_server_ids {
-            if !targets.iter().any(|server_id| server_id == &self.server_id) {
-                debug!(
-                    "Skipping targeted RulePut for '{}' because this server is not in the rollout batch",
-                    name
-                );
-                return true;
-            }
-        }
-
-        // Idempotency: check if we already have this version.
-        {
-            let store = self.store.read().await;
-            if let Some(existing) = store.get_for_tenant(tenant_id, name) {
-                if existing.config.version == *version {
-                    if let Some(execution_id) = release_execution_id {
-                        if let Err(e) = self
-                            .publish_release_feedback(SyncEvent::ReleaseExecutionAck {
-                                execution_id: execution_id.to_string(),
-                                server_id: self.server_id.clone(),
-                                message: Some(
-                                    "Ruleset version already present on target server".to_string(),
-                                ),
-                            })
-                            .await
-                        {
-                            warn!(
-                                "Failed to publish release ack for duplicate RulePut '{}' v{}: {}",
-                                name, version, e
-                            );
-                            return false;
-                        }
-                    }
-                    debug!(
-                        "Skipping duplicate RulePut for '{}' v{} (already present)",
-                        name, version
-                    );
-                    return true;
-                }
-            }
-        }
-
-        let mut store = self.store.write().await;
-        match store.apply_sync_put(tenant_id, ruleset_json) {
-            Ok(()) => {
-                if let Some(execution_id) = release_execution_id {
-                    if let Err(e) = self
-                        .publish_release_feedback(SyncEvent::ReleaseExecutionAck {
-                            execution_id: execution_id.to_string(),
-                            server_id: self.server_id.clone(),
-                            message: Some("Ruleset applied successfully".to_string()),
-                        })
-                        .await
-                    {
-                        warn!(
-                            "Failed to publish release ack for '{}' (tenant '{}'): {}",
-                            name, tenant_id, e
-                        );
-                        return false;
-                    }
-                }
-                info!(
-                    "Applied sync RulePut: '{}' (tenant '{}') v{}",
-                    name, tenant_id, version
-                );
-                metrics::record_sync_applied("RulePut");
-                true
-            }
-            Err(e) => {
-                if let Some(execution_id) = release_execution_id {
-                    if let Err(pub_err) = self
-                        .publish_release_feedback(SyncEvent::ReleaseExecutionFailed {
-                            execution_id: execution_id.to_string(),
-                            server_id: self.server_id.clone(),
-                            error: e.to_string(),
-                        })
-                        .await
-                    {
-                        warn!(
-                            "Failed to publish release failure feedback for '{}' (tenant '{}'): {}",
-                            name, tenant_id, pub_err
-                        );
-                        return false;
-                    }
-                    error!(
-                        "Failed to apply release RulePut for '{}' (tenant '{}'): {}",
-                        name, tenant_id, e
-                    );
-                    metrics::record_sync_failed("RulePut", "apply");
-                    return true;
-                }
-                error!(
-                    "Failed to apply sync RulePut for '{}' (tenant '{}'): {}",
-                    name, tenant_id, e
-                );
-                metrics::record_sync_failed("RulePut", "apply");
-                false
-            }
-        }
-    }
-
-    async fn publish_release_feedback(&self, event: SyncEvent) -> anyhow::Result<()> {
-        publish_immediate(
-            &self.jetstream,
-            &self.subject_prefix,
-            &self.instance_id,
-            event,
-        )
-        .await
-    }
-
-    async fn apply_rule_deleted(&self, tenant_id: &str, name: &str) -> bool {
-        let mut store = self.store.write().await;
-        match store.apply_sync_delete(tenant_id, name) {
-            Ok(true) => {
-                info!(
-                    "Applied sync RuleDeleted: '{}' (tenant '{}')",
-                    name, tenant_id
-                );
-                metrics::record_sync_applied("RuleDeleted");
-                true
-            }
-            Ok(false) => {
-                debug!(
-                    "Sync RuleDeleted for '{}' (tenant '{}') — already absent",
-                    name, tenant_id
-                );
-                true
-            }
-            Err(e) => {
-                error!(
-                    "Failed to apply sync RuleDeleted for '{}' (tenant '{}'): {}",
-                    name, tenant_id, e
-                );
-                metrics::record_sync_failed("RuleDeleted", "apply");
-                false
-            }
-        }
-    }
-
-    async fn apply_tenant_upsert(&self, tenant_id: &str, name: &str, enabled: bool) -> bool {
-        match self
-            .tenant_manager
-            .apply_sync_upsert(tenant_id, name, enabled)
-            .await
-        {
-            Ok(()) => {
-                info!("Applied sync TenantUpsert: '{}' ({})", tenant_id, name);
-                metrics::record_sync_applied("TenantUpsert");
-                true
-            }
-            Err(e) => {
-                error!(
-                    "Failed to apply sync TenantUpsert for '{}': {}",
-                    tenant_id, e
-                );
-                metrics::record_sync_failed("TenantUpsert", "apply");
-                false
-            }
-        }
-    }
-
-    async fn apply_tenant_deleted(&self, tenant_id: &str) -> bool {
-        let removed_rules = {
-            let mut store = self.store.write().await;
-            match store.apply_sync_delete_tenant(tenant_id) {
-                Ok(count) => count,
-                Err(e) => {
-                    error!(
-                        "Failed to purge rules for deleted tenant '{}': {}",
-                        tenant_id, e
-                    );
-                    metrics::record_sync_failed("TenantDeleted", "apply");
+                {
+                    warn!("Failed to publish release feedback: {}", e);
                     return false;
                 }
-            }
-        };
-
-        match self.tenant_manager.apply_sync_delete(tenant_id).await {
-            Ok(true) => {
-                info!(
-                    "Applied sync TenantDeleted: '{}' (removed {} rulesets)",
-                    tenant_id, removed_rules
-                );
-                metrics::record_sync_applied("TenantDeleted");
+                if let Some((key, sequence)) = due {
+                    self.applier.feedback_sent(&key, sequence);
+                }
                 true
-            }
-            Ok(false) => {
-                debug!(
-                    "Sync TenantDeleted for '{}' — tenant already absent (removed {} rulesets)",
-                    tenant_id, removed_rules
-                );
-                true
-            }
-            Err(e) => {
-                error!(
-                    "Failed to apply sync TenantDeleted for '{}': {}",
-                    tenant_id, e
-                );
-                metrics::record_sync_failed("TenantDeleted", "apply");
-                false
-            }
-        }
-    }
-
-    async fn apply_tenant_config_changed(&self, config_json: &str) -> bool {
-        match self.tenant_manager.apply_sync_config(config_json).await {
-            Ok(()) => {
-                info!("Applied sync TenantConfigChanged");
-                metrics::record_sync_applied("TenantConfigChanged");
-                true
-            }
-            Err(e) => {
-                error!("Failed to apply sync TenantConfigChanged: {}", e);
-                metrics::record_sync_failed("TenantConfigChanged", "apply");
-                false
             }
         }
     }
@@ -547,6 +314,19 @@ pub async fn ensure_stream(
         STREAM_NAME, subject_prefix
     );
     Ok(())
+}
+
+/// What the stream holds, to tell which kept positions still apply to it.
+pub async fn stream_state(
+    jetstream: &jetstream::Context,
+) -> Result<StreamState, async_nats::Error> {
+    let mut stream = jetstream.get_stream(STREAM_NAME).await?;
+    let info = stream.info().await?;
+    Ok(StreamState {
+        id: info.created.unix_timestamp_nanos().to_string(),
+        first_sequence: info.state.first_sequence,
+        last_sequence: info.state.last_sequence,
+    })
 }
 
 /// Create a durable pull consumer for a reader instance.

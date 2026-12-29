@@ -217,13 +217,14 @@ impl TenantManager {
 
     /// Apply a tenant config snapshot received via NATS sync (reader side).
     ///
-    /// Replaces the in-memory tenant map atomically. Does **not** persist
-    /// to disk or publish further sync events.
+    /// Replaces the tenant map atomically, on disk too so that a restart does not
+    /// go back to the old one. Does **not** publish further sync events.
     pub async fn apply_sync_config(&self, config_json: &str) -> io::Result<()> {
         let new_tenants: HashMap<String, TenantConfig> = serde_json::from_str(config_json)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let count = new_tenants.len();
         let mut guard = self.tenants.write().await;
+        self.save(&new_tenants).await?;
         *guard = new_tenants;
         info!("Applied sync tenant config ({} tenants)", count);
         Ok(())

@@ -5,37 +5,34 @@ use ordo_grpc::ordo_service_server::OrdoServiceServer;
 use ordo_grpc::{
     EvalRequest, ExecuteRequest, GetRuleSetRequest, HealthRequest, ListRuleSetsRequest,
 };
+use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::{Channel, Server};
 
 mod common;
-use common::{create_test_store, wait_for_server};
+use common::create_test_store;
 
 /// Start a test gRPC server and return a client
 async fn setup_grpc_server() -> OrdoServiceClient<Channel> {
     let store = create_test_store().await;
 
-    // Find available port
+    // Keep the listener and hand it to the server. Dropping it and binding the
+    // port again lets a test running in parallel take the port in between.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    drop(listener);
 
     // Create gRPC service
     let grpc_service = common::create_grpc_service(store);
 
     // Start server in background
-    let addr_clone = addr;
     tokio::spawn(async move {
         Server::builder()
             .add_service(OrdoServiceServer::new(grpc_service))
-            .serve(addr_clone)
+            .serve_with_incoming(TcpListenerStream::new(listener))
             .await
             .unwrap();
     });
 
-    // Wait for server to start
-    wait_for_server(&format!("http://{}", addr)).await;
-
-    // Create client
+    // The socket is already listening, so the connection waits for the server
     OrdoServiceClient::connect(format!("http://{}", addr))
         .await
         .unwrap()

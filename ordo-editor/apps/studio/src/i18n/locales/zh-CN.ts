@@ -126,6 +126,7 @@ export default {
   },
   workbench: {
     type: {
+      concept: '概念',
       decision: '决策',
       action: '动作',
       terminal: '结果',
@@ -196,6 +197,15 @@ export default {
     liveChanged: '提交后，线上版本从 {old} 变成了 {current}。下面是和 {current} 的对比。',
     noBaseline: '没有找到线上 {version} 的规则内容，只能列出提交时有改动的步骤。',
     subRuleUnknown: '无法对比子规则 {name}：两个版本中有一个没有保存它的内容',
+    updatedSince: '提交后 {names} 有更新，这次发布不包含。',
+    renumbered:
+      '版本号从 {old} 改成了 {version}，因为 {old} 在「{environment}」已经用于不同的内容。',
+    notFrozenYet: '这张发布单提交时还不会保存用到的概念，执行时会用当时最新的概念。',
+    notFrozen: '这张发布单没有保存用到的概念，发布时用的是当时最新的概念。',
+    conceptsUnknown: '线上 {version} 没有保存用到的概念，无法对比。下面列出这次发布用到的概念。',
+    rollbackNotFrozen: '{version} 没有完整保存当时发布的内容，缺少的概念和子规则会用现在的。',
+    conceptAffects: '影响这条规则',
+    conceptAffectsVia: '通过 {names} 影响这条规则',
     executeConfirm: '将把 {name} {version} 发布到「{environment}」，影响 {count} 个实例。',
     progress: '{done} / {total} 个实例',
     lastExecution: '最近一次执行',
@@ -247,6 +257,7 @@ export default {
       mapping: '传出',
       tags: '标签',
       group: '分组',
+      expression: '表达式',
       details: '其他设置',
       inputs: '输入字段',
       outputs: '输出字段',
@@ -1365,6 +1376,9 @@ export default {
     redeploy: '重新部署',
     redeploying: '部署中...',
     redeploySuccess: '重新部署成功',
+    renumbered: '已作为 {version} 重新部署，因为 {old} 在这个环境已经用于不同的内容。',
+    notFrozen: '内容未完整保存',
+    notFrozenHint: '这条记录没有完整保存当时发布的内容，缺少的概念和子规则会用现在的。',
     noDeployments: '暂无发布记录',
     statusQueued: '排队中',
     statusDispatched: '下发中',
@@ -1552,6 +1566,7 @@ export default {
     systemActor: '系统',
     rawDetail: '查看原始详情',
     historyField: {
+      renumberedFrom: '原版本号',
       reason: '原因',
       version: '版本',
       environment: '环境',
@@ -1563,6 +1578,7 @@ export default {
       waitSeconds: '等待秒数',
     },
     historyActionMap: {
+      content_not_frozen: '内容未完整保存，缺少的部分用的是这时的最新内容',
       setup_dependency_missing: '前置数据缺失',
       rollback_aborted: '回退中止',
       rollback_publish_failed: '回退下发失败',

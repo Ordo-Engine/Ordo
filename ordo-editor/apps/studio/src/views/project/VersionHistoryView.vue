@@ -14,7 +14,7 @@ import { formatDateTime } from '@/utils/date';
 import { historyActionText } from '@/utils/history-action';
 import { DEPLOYMENT_LIMIT, liveDeployments } from '@/utils/release-baseline';
 import { normalizeRuleset } from '@/utils/ruleset';
-import { diffRulesets } from '@/utils/ruleset-diff';
+import { diffConcepts, diffRulesets } from '@/utils/ruleset-diff';
 import {
   buildCheckpointVersionEntries,
   stripVersionSuffix,
@@ -68,6 +68,17 @@ const diff = computed(() => {
     normalizeRuleset(older.value.entry.snapshot, name),
     normalizeRuleset(newer.value.entry.snapshot, name)
   );
+});
+
+/** Drafts don't fix their concepts; what was released does. */
+const releasedConcepts = ({ entry, version }: Version) =>
+  entry.source === 'publish'
+    ? deployments.value.find((d) => stripVersionSuffix(d.version) === version)?.concepts
+    : null;
+const concepts = computed(() => {
+  const before = older.value && releasedConcepts(older.value);
+  const after = newer.value && releasedConcepts(newer.value);
+  return before && after ? diffConcepts(before, after) : undefined;
 });
 
 function what({ entry }: Version) {
@@ -273,7 +284,7 @@ async function restore(name: string, target: Version) {
             {{ t('workbench.restoreDraft', { version: older.display_version }) }}
           </t-button>
         </header>
-        <RulesetDiffView :diff="diff" />
+        <RulesetDiffView :diff="diff" :concepts="concepts" />
       </template>
       <p v-else-if="versions.length">{{ t('workbench.pickTwo') }}</p>
     </section>

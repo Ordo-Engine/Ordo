@@ -33,6 +33,8 @@ use uuid::Uuid;
 
 #[path = "release/approvals.rs"]
 mod approvals;
+#[path = "release/content.rs"]
+mod content;
 #[path = "release/diff.rs"]
 mod diff;
 #[path = "release/executions.rs"]
@@ -47,6 +49,8 @@ mod reviews;
 pub(crate) use approvals::{
     eligible_approver_ids, open_slot_for, status_after_review, visible_approvals, Approver,
 };
+use content::updates_since_submission;
+pub(crate) use content::{release_concept, renumber_draft, ReleaseContent};
 pub(crate) use diff::hash_json_value;
 use diff::*;
 
@@ -446,7 +450,9 @@ pub use executions::{
     rollback_release_execution, run_release_worker_loop, run_release_worker_once,
 };
 // Crate-internal: the direct-publish path reuses these to enqueue its synthesized release.
-pub(crate) use executions::{enqueue_release_execution, start_release_error};
+pub(crate) use executions::{
+    enqueue_release_execution, publish_release_via_nats, start_release_error,
+};
 pub use policies::{
     create_release_policy, delete_release_policy, list_release_policies, update_release_policy,
 };

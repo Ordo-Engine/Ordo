@@ -14,8 +14,8 @@ pub mod convert_reverse;
 pub mod types;
 
 pub use concepts::{
-    materialize_concepts, studio_draft_to_engine_with_concepts, ConceptDataType, ConceptDefinition,
-    ConceptError, CONCEPT_PRELUDE_STEP_ID,
+    materialize_concepts, studio_draft_to_engine_with_concepts, used_concepts, ConceptDataType,
+    ConceptDefinition, ConceptError, CONCEPT_PRELUDE_STEP_ID,
 };
 pub use convert::ConvertError;
 pub use convert_reverse::engine_to_studio;

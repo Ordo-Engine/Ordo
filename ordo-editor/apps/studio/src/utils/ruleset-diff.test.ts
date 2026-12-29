@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Condition, Expr, Step, type RuleSet } from '@ordo-engine/editor-core';
-import { diffRulesets } from './ruleset-diff';
+import { diffConcepts, diffRulesets } from './ruleset-diff';
 
 const amount = (limit: number) =>
   Condition.simple(Expr.variable('$.order.amount'), 'lte', Expr.number(limit));
@@ -134,5 +134,35 @@ describe('diffRulesets', () => {
       });
       expect(diffRulesets(withSubRule(), withSubRule())).toEqual(NOTHING);
     });
+  });
+});
+
+describe('diffConcepts', () => {
+  const concepts = (limit: number) => [
+    { name: 'is_big', expression: '$.amount > $threshold && note != "threshold.x"' },
+    { name: 'threshold', expression: String(limit) },
+  ];
+
+  it('lists the concepts whose expression differs and what is computed from them', () => {
+    expect(diffConcepts(concepts(200), concepts(200))).toEqual([]);
+    expect(diffConcepts(concepts(200), concepts(300))).toEqual([
+      { name: 'threshold', kind: 'modified', before: '200', after: '300', usedBy: ['is_big'] },
+    ]);
+  });
+
+  it('tells concepts the rule starts and stops using apart', () => {
+    const [first] = concepts(200);
+    expect(diffConcepts([first], concepts(200))).toMatchObject([{ kind: 'added', after: '200' }]);
+    expect(diffConcepts(concepts(200), [first])).toMatchObject([
+      { kind: 'removed', before: '200', usedBy: ['is_big'] },
+    ]);
+  });
+
+  it('claims no change when the old concepts are unknown', () => {
+    const list = diffConcepts(null, concepts(200));
+    expect(list.map((change) => [change.name, change.kind, change.after])).toEqual([
+      ['is_big', undefined, concepts(200)[0].expression],
+      ['threshold', undefined, '200'],
+    ]);
   });
 });

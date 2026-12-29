@@ -396,6 +396,13 @@ fn concept_expression_refs(concept: &ConceptDefinition) -> HashSet<String> {
     refs
 }
 
+/// The same rule and concepts have to give the same engine ruleset every time.
+fn sorted(names: &HashSet<String>) -> Vec<&String> {
+    let mut names = names.iter().collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
 fn resolve_concept_order(
     roots: &HashSet<String>,
     concepts: &[ConceptDefinition],
@@ -425,9 +432,9 @@ fn resolve_concept_order(
         if !visiting.insert(name.to_string()) {
             return Err(ConceptError::Cycle(name.to_string()));
         }
-        for dep in concept_expression_refs(concept) {
-            if by_name.contains_key(&dep) {
-                visit(&dep, by_name, visiting, visited, order)?;
+        for dep in sorted(&concept_expression_refs(concept)) {
+            if by_name.contains_key(dep) {
+                visit(dep, by_name, visiting, visited, order)?;
             }
         }
         visiting.remove(name);
@@ -436,7 +443,7 @@ fn resolve_concept_order(
         Ok(())
     }
 
-    for root in roots {
+    for root in sorted(roots) {
         visit(root, &by_name, &mut visiting, &mut visited, &mut order)?;
     }
 
@@ -495,6 +502,22 @@ fn materialize_concepts_for_step_graph(
     );
     *entry_step = CONCEPT_PRELUDE_STEP_ID.to_string();
     Ok(())
+}
+
+/// The concepts that `ruleset` and its sub-rules depend on, directly or through
+/// another concept, by name. Materializing these gives the same result as
+/// materializing all of `concepts`.
+pub fn used_concepts(
+    ruleset: &RuleSet,
+    concepts: &[ConceptDefinition],
+) -> Result<Vec<ConceptDefinition>, ConceptError> {
+    let mut roots = collect_step_refs(&ruleset.steps);
+    for graph in ruleset.sub_rules.values() {
+        roots.extend(collect_step_refs(&graph.steps));
+    }
+    let mut used = resolve_concept_order(&roots, concepts)?;
+    used.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(used)
 }
 
 /// Inline every concept referenced by `ruleset` (and its sub-rules) as a

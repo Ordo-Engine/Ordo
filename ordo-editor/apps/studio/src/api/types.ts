@@ -583,6 +583,13 @@ export interface SaveSubRuleAssetRequest {
 
 export type DeploymentStatus = 'queued' | 'dispatched' | 'success' | 'failed';
 
+/** A concept as it was released. */
+export interface ReleaseConcept {
+  name: string;
+  expression: string;
+  dependencies?: string[];
+}
+
 export interface RulesetDeployment {
   id: string;
   project_id: string;
@@ -592,6 +599,8 @@ export interface RulesetDeployment {
   version: string;
   release_note: string | null;
   snapshot: RuleSet;
+  /** Null when made before concepts were recorded, absent from servers that don't yet. */
+  concepts?: ReleaseConcept[] | null;
   deployed_at: string;
   deployed_by: string | null;
   status: DeploymentStatus;
@@ -684,6 +693,8 @@ export interface ReleaseContentDiffSummary {
   added_sub_rules: ReleaseSubRuleDiffItem[];
   removed_sub_rules: ReleaseSubRuleDiffItem[];
   modified_sub_rules: ReleaseSubRuleDiffItem[];
+  /** Null when the live version was released before concepts were recorded. */
+  concept_changes?: Array<{ name: string; before: string | null; after: string | null }> | null;
   input_schema_changed: boolean;
   output_schema_changed: boolean;
   tags_changed: boolean;
@@ -724,6 +735,10 @@ export interface ReleaseRequestSnapshot {
   affected_instance_count: number;
   target_ruleset_snapshot?: RuleSet | null;
   sub_rule_dependencies: ReleaseSubRuleDependency[];
+  /** Null when submitted before concepts were recorded, absent from servers that don't yet. */
+  concepts?: ReleaseConcept[] | null;
+  /** The draft's version number, when this environment already had other content under it. */
+  renumbered_from?: string | null;
 }
 
 export interface ReleaseRequest {
@@ -754,6 +769,8 @@ export interface ReleaseRequest {
   execution_attempts: number;
   max_execution_attempts: number;
   is_closed: boolean;
+  /** Edited after submission, and so not part of this release. */
+  updates_since_submission?: Array<{ kind: 'concept' | 'sub_rule'; name: string }>;
 }
 
 export interface ReleaseTargetServerPreview {

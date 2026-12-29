@@ -83,6 +83,7 @@ pub(super) fn row_to_ruleset(r: &sqlx::postgres::PgRow) -> ProjectRuleset {
 pub(super) fn row_to_deployment(r: &sqlx::postgres::PgRow) -> Result<RulesetDeployment> {
     use std::str::FromStr;
     let snapshot: sqlx::types::Json<serde_json::Value> = r.get("snapshot");
+    let concepts: Option<sqlx::types::Json<Vec<ReleaseConcept>>> = r.get("concepts");
     let status_str: String = r.get("status");
     Ok(RulesetDeployment {
         id: r.get("id"),
@@ -93,6 +94,7 @@ pub(super) fn row_to_deployment(r: &sqlx::postgres::PgRow) -> Result<RulesetDepl
         version: r.get("version"),
         release_note: r.get("release_note"),
         snapshot: snapshot.0,
+        concepts: concepts.map(|value| value.0),
         deployed_at: r.get("deployed_at"),
         deployed_by: r.get("deployed_by"),
         status: DeploymentStatus::from_str(&status_str).unwrap_or(DeploymentStatus::Failed),
@@ -168,6 +170,7 @@ pub(super) fn row_to_release_request(r: &sqlx::postgres::PgRow) -> Result<Releas
             ReleaseRequestStatus::RolledBack | ReleaseRequestStatus::Cancelled
         ),
         approvals: Vec::new(),
+        updates_since_submission: Vec::new(),
     })
 }
 

@@ -1,11 +1,20 @@
 use super::*;
-use crate::models::ReleaseSubRuleDiffItem;
+use crate::models::{ReleaseConcept, ReleaseConceptDiffItem, ReleaseSubRuleDiffItem};
 
 pub(super) fn build_release_content_diff(
-    baseline: Option<&JsonValue>,
+    live: Option<&RulesetDeployment>,
     target: &JsonValue,
+    concepts: &[ReleaseConcept],
     baseline_version: Option<&str>,
 ) -> ReleaseContentDiffSummary {
+    let baseline = live.map(|deployment| &deployment.snapshot);
+    let concept_changes = match live {
+        None => Some(concept_changes(&[], concepts)),
+        Some(deployment) => deployment
+            .concepts
+            .as_ref()
+            .map(|before| concept_changes(before, concepts)),
+    };
     let before_steps = baseline.map(extract_steps).unwrap_or_default();
     let after_steps = extract_steps(target);
     let before_groups = baseline.map(extract_groups).unwrap_or_default();
@@ -101,6 +110,7 @@ pub(super) fn build_release_content_diff(
         added_sub_rules,
         removed_sub_rules,
         modified_sub_rules,
+        concept_changes,
         input_schema_changed: extract_schema_len(baseline, "inputSchema")
             != extract_schema_len(Some(target), "inputSchema"),
         output_schema_changed: extract_schema_len(baseline, "outputSchema")
@@ -116,6 +126,30 @@ pub(super) fn build_release_content_diff(
             target.get("config").and_then(|cfg| cfg.get("description")),
         ),
     }
+}
+
+/// Concepts whose expression differs, by name.
+pub(super) fn concept_changes(
+    before: &[ReleaseConcept],
+    after: &[ReleaseConcept],
+) -> Vec<ReleaseConceptDiffItem> {
+    let by_name = |items: &[ReleaseConcept]| -> BTreeMap<String, String> {
+        items
+            .iter()
+            .map(|item| (item.name.clone(), item.expression.clone()))
+            .collect()
+    };
+    let (before, after) = (by_name(before), by_name(after));
+    let names: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    names
+        .into_iter()
+        .filter(|name| before.get(*name) != after.get(*name))
+        .map(|name| ReleaseConceptDiffItem {
+            name: name.clone(),
+            before: before.get(name).cloned(),
+            after: after.get(name).cloned(),
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -217,7 +251,11 @@ fn extract_groups(snapshot: &JsonValue) -> BTreeMap<String, String> {
 
 fn extract_sub_rules(snapshot: &JsonValue) -> BTreeMap<String, SubRuleSnapshot> {
     let mut items = BTreeMap::new();
-    let Some(JsonValue::Object(sub_rules)) = snapshot.get("sub_rules") else {
+    // Studio's spelling and the engine's.
+    let sub_rules = snapshot
+        .get("subRules")
+        .or_else(|| snapshot.get("sub_rules"));
+    let Some(JsonValue::Object(sub_rules)) = sub_rules else {
         return items;
     };
 
@@ -286,7 +324,7 @@ mod tests {
             "config": { "version": "1.0.0" },
             "steps": [],
             "groups": [],
-            "sub_rules": {
+            "subRules": {
                 "review_gate": {
                     "entry_step": "start",
                     "steps": {
@@ -299,7 +337,7 @@ mod tests {
             "config": { "version": "1.0.1" },
             "steps": [],
             "groups": [],
-            "sub_rules": {
+            "subRules": {
                 "review_gate": {
                     "entry_step": "start",
                     "steps": {
@@ -315,11 +353,46 @@ mod tests {
             }
         });
 
-        let diff = build_release_content_diff(Some(&baseline), &target, Some("1.0.0"));
+        let concept = |name: &str, expression: &str| ReleaseConcept {
+            name: name.to_string(),
+            expression: expression.to_string(),
+            dependencies: Vec::new(),
+            data_type: None,
+            description: None,
+        };
+        let mut live = RulesetDeployment {
+            id: "live".to_string(),
+            project_id: "project".to_string(),
+            environment_id: "prod".to_string(),
+            environment_name: None,
+            ruleset_name: "refund".to_string(),
+            version: "1.0.0".to_string(),
+            release_note: None,
+            snapshot: baseline,
+            concepts: Some(vec![concept("big", "amount > 200"), concept("same", "a")]),
+            deployed_at: Utc::now(),
+            deployed_by: None,
+            status: DeploymentStatus::Success,
+        };
+        let concepts = [concept("big", "amount > 300"), concept("same", "a")];
+
+        let diff = build_release_content_diff(Some(&live), &target, &concepts, Some("1.0.0"));
+        assert_eq!(
+            diff.concept_changes,
+            Some(vec![ReleaseConceptDiffItem {
+                name: "big".to_string(),
+                before: Some("amount > 200".to_string()),
+                after: Some("amount > 300".to_string()),
+            }])
+        );
         assert_eq!(diff.added_sub_rules.len(), 1);
         assert_eq!(diff.added_sub_rules[0].name, "fraud_gate");
         assert_eq!(diff.modified_sub_rules.len(), 1);
         assert_eq!(diff.modified_sub_rules[0].name, "review_gate");
         assert!(diff.removed_sub_rules.is_empty());
+
+        live.concepts = None;
+        let diff = build_release_content_diff(Some(&live), &target, &concepts, Some("1.0.0"));
+        assert_eq!(diff.concept_changes, None);
     }
 }

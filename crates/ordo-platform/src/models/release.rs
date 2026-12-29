@@ -1,5 +1,7 @@
 use super::SubRuleScope;
 use chrono::{DateTime, Utc};
+/// A concept as a release carries it: what the engine computes, nothing else.
+pub use ordo_studio_format::ConceptDefinition as ReleaseConcept;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -256,6 +258,10 @@ pub struct ReleaseContentDiffSummary {
     pub removed_sub_rules: Vec<ReleaseSubRuleDiffItem>,
     #[serde(default)]
     pub modified_sub_rules: Vec<ReleaseSubRuleDiffItem>,
+    /// Concepts this rule uses that differ. `None` when the live deployment was made
+    /// before deployments recorded their concepts, so there is nothing to compare with.
+    #[serde(default)]
+    pub concept_changes: Option<Vec<ReleaseConceptDiffItem>>,
     pub input_schema_changed: bool,
     pub output_schema_changed: bool,
     pub tags_changed: bool,
@@ -280,6 +286,29 @@ pub struct ReleaseSubRuleDiffItem {
     pub content_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_count: Option<i32>,
+}
+
+/// The expression of a concept before and after. One side is missing when the rule
+/// starts or stops using the concept.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReleaseConceptDiffItem {
+    pub name: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseContentKind {
+    Concept,
+    SubRule,
+}
+
+/// Something a release uses that was edited after the release was submitted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReleaseContentUpdate {
+    pub kind: ReleaseContentKind,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -310,6 +339,15 @@ pub struct ReleaseRequestSnapshot {
     pub target_ruleset_snapshot: Option<serde_json::Value>,
     #[serde(default)]
     pub sub_rule_dependencies: Vec<ReleaseSubRuleDependency>,
+    /// The concepts `target_ruleset_snapshot` uses, as they were on submission. The
+    /// two together are what is sent to the engines. `None` on requests submitted
+    /// before this field existed: those use the concepts as they are when they start.
+    #[serde(default)]
+    pub concepts: Option<Vec<ReleaseConcept>>,
+    /// The version number of the draft, when the environment already had other content
+    /// under it and the release got the next free one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renumbered_from: Option<String>,
     /// Set when this release was synthesized by a direct `publish_draft`/`redeploy`
     /// (an auto-approved, all-at-once internal release). Carries the id of the
     /// `RulesetDeployment` row the publish handler created up front (status
@@ -354,6 +392,10 @@ pub struct ReleaseRequest {
     pub max_execution_attempts: i32,
     pub is_closed: bool,
     pub approvals: Vec<ReleaseApprovalRecord>,
+    /// What was edited since submission and is not part of this release. Only filled in
+    /// when a single request that can still go out is read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub updates_since_submission: Vec<ReleaseContentUpdate>,
 }
 
 impl ReleaseRequest {

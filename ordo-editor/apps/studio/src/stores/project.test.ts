@@ -80,6 +80,16 @@ const edit = (version: string, name = 'edited') =>
   store.setTabRuleset('refund', ruleset(version, name), true);
 
 describe('saving a draft', () => {
+  it('uses the stored rule name when opening and saving an older draft', async () => {
+    store.closeTab('refund');
+    server.draft.config.name = 'old';
+    await store.openRuleset('refund');
+    expect(store.activeTab?.ruleset.config.name).toBe('refund');
+    store.updateActiveRuleset(server.draft);
+    await store.saveRuleset('refund');
+    expect(server.draft.config.name).toBe('refund');
+  });
+
   it('moves a draft that has the live version number to the next free one', async () => {
     server.live = '1.0.0';
     server.history = [{ source: 'save', snapshot: ruleset('1.0.1') }];
@@ -134,6 +144,20 @@ describe('saving a draft', () => {
     await expect(store.saveRuleset('refund')).rejects.toThrow('collect');
     expect(server.seq).toBe(1);
     expect(store.activeTab?.dirty).toBe(true);
+  });
+});
+
+describe('releasing under another number', () => {
+  it('gives the number to the open draft and keeps unsaved edits', () => {
+    const edited = ruleset('1.0.0', 'edited');
+    store.updateActiveRuleset(edited);
+    store.adoptVersion('refund', '1.0.1');
+    expect(store.rulesets[0].version).toBe('1.0.1');
+    expect(store.activeTab).toMatchObject({
+      dirty: true,
+      draft_seq: 1,
+      ruleset: { steps: edited.steps, config: { name: 'refund', version: '1.0.1' } },
+    });
   });
 });
 

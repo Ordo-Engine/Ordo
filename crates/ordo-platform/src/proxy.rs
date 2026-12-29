@@ -5,15 +5,16 @@
 //!   2. Role-checked against the project's org membership
 //!   3. Forwarded to ordo-server with X-Tenant-ID set to the project ID
 //!
+//! Only calls that run rules may be written through it. What engines run changes by
+//! publishing or by an approved release, and nothing here checks either.
+//!
 //! URL mapping:
 //!   /api/v1/engine/{project_id}/{rest...} → {engine_url}/api/v1/{rest...}
 //!   with X-Tenant-ID: {project_id}
 
 use crate::{
     error::{ApiResult, PlatformError},
-    models::{Claims, Role, RulesetHistorySource},
-    ruleset_history::{append_history_entry_for_actor, HistoryActorParams},
-    sync::SyncEvent,
+    models::{Claims, Role},
     AppState,
 };
 use axum::{
@@ -23,14 +24,13 @@ use axum::{
     response::Response,
     Extension,
 };
-use serde_json::json;
 use std::str::FromStr;
 
 /// Handler for ANY /api/v1/engine/:project_id/*path
 ///
 /// Validates:
 /// - Caller is a member of an org that owns the project
-/// - For write operations (POST/PUT/DELETE): caller has editor+ role
+/// - For anything but reading: the call runs a rule, and caller has editor+ role
 pub async fn proxy_engine(
     State(state): State<AppState>,
     Extension(claims): Extension<Claims>,
@@ -48,11 +48,6 @@ pub async fn proxy_engine(
         ));
     }
 
-    let sync_write = state
-        .sync_publisher
-        .as_ref()
-        .and_then(|_| parse_syncable_ruleset_write(&method, &rest));
-
     // Resolve engine base URL: use project-bound server if set, else default
     let base_url = resolve_engine_url(&state, &project_id, &org_id).await;
     let engine_url = format!("{}/api/v1/{}", base_url, rest);
@@ -61,6 +56,11 @@ pub async fn proxy_engine(
     } else {
         engine_url
     };
+    if !is_read_or_run(&method, &engine_url, &base_url) {
+        return Err(PlatformError::forbidden(
+            "Rules on engines cannot be changed through this proxy. Publish the rule or submit a release request",
+        ));
+    }
 
     // Forward request headers (excluding host), add X-Tenant-ID
     let mut forward_headers = HeaderMap::new();
@@ -80,19 +80,6 @@ pub async fn proxy_engine(
     let body_bytes = axum::body::to_bytes(req.into_body(), 10 * 1024 * 1024)
         .await
         .map_err(|e| PlatformError::internal(format!("Failed to read body: {}", e)))?;
-
-    if let Some(sync_write) = sync_write {
-        return handle_sync_ruleset_write(
-            &state,
-            &base_url,
-            &project_id,
-            &org_id,
-            &claims,
-            sync_write,
-            &body_bytes,
-        )
-        .await;
-    }
 
     // Forward to engine
     let upstream = state
@@ -253,364 +240,30 @@ async fn resolve_server_url(
     None
 }
 
-enum SyncableRulesetWrite {
-    Upsert,
-    Delete { name: String },
-    Rollback { name: String },
-}
-
-fn parse_syncable_ruleset_write(method: &Method, rest: &str) -> Option<SyncableRulesetWrite> {
-    match *method {
-        Method::POST if rest == "rulesets" => Some(SyncableRulesetWrite::Upsert),
-        Method::POST => {
-            let name = rest.strip_prefix("rulesets/")?.strip_suffix("/rollback")?;
-            if name.is_empty() || name.contains('/') {
-                return None;
-            }
-            Some(SyncableRulesetWrite::Rollback {
-                name: name.to_string(),
-            })
-        }
-        Method::DELETE => {
-            let name = rest.strip_prefix("rulesets/")?;
-            if name.is_empty() || name.contains('/') {
-                return None;
-            }
-            Some(SyncableRulesetWrite::Delete {
-                name: name.to_string(),
-            })
-        }
-        _ => None,
+/// Whether a request reads or runs rules and leaves the engine as it is. Judged by the
+/// URL that is sent, after dot segments and backslashes in it were resolved.
+fn is_read_or_run(method: &Method, engine_url: &str, base_url: &str) -> bool {
+    if !is_write_method(method) {
+        return matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
     }
-}
-
-async fn handle_sync_ruleset_write(
-    state: &AppState,
-    base_url: &str,
-    project_id: &str,
-    org_id: &str,
-    claims: &Claims,
-    op: SyncableRulesetWrite,
-    body_bytes: &[u8],
-) -> Result<Response, PlatformError> {
-    let publisher = state
-        .sync_publisher
-        .as_ref()
-        .ok_or_else(|| PlatformError::internal("NATS publisher is not configured"))?;
-
-    match op {
-        SyncableRulesetWrite::Upsert => {
-            let mut payload: serde_json::Value = serde_json::from_slice(body_bytes)
-                .map_err(|e| PlatformError::invalid_ruleset_payload(e.to_string()))?;
-            let config = payload
-                .get_mut("config")
-                .and_then(|value| value.as_object_mut())
-                .ok_or_else(|| PlatformError::bad_request("ruleset.config is required"))?;
-
-            let name = config
-                .get("name")
-                .and_then(|value| value.as_str())
-                .ok_or_else(|| PlatformError::bad_request("ruleset.config.name is required"))?
-                .to_string();
-            let version = config
-                .get("version")
-                .and_then(|value| value.as_str())
-                .unwrap_or("0.0.0")
-                .to_string();
-
-            config.insert(
-                "tenant_id".to_string(),
-                serde_json::Value::String(project_id.to_string()),
-            );
-
-            let existed = ruleset_exists_on_engine(state, base_url, project_id, &name).await;
-
-            let ruleset_json = serde_json::to_string(&payload).map_err(|e| {
-                PlatformError::internal(format!("Failed to serialize ruleset: {}", e))
-            })?;
-            publisher
-                .publish_rule_put(
-                    publisher.default_prefix(),
-                    project_id,
-                    &name,
-                    ruleset_json,
-                    &version,
-                    None,
-                    None,
-                )
-                .await
-                .map_err(|e| {
-                    PlatformError::internal(format!(
-                        "Failed to publish ruleset update to NATS: {}",
-                        e
-                    ))
-                })?;
-
-            if let Err(err) = append_history_entry_for_actor(
-                state,
-                HistoryActorParams {
-                    org_id: org_id.to_string(),
-                    project_id: project_id.to_string(),
-                    ruleset_name: name.clone(),
-                    source: if matches!(existed, Some(false)) {
-                        RulesetHistorySource::Create
-                    } else {
-                        RulesetHistorySource::Save
-                    },
-                    action: if matches!(existed, Some(false)) {
-                        format!("Created ruleset '{}'", name)
-                    } else {
-                        format!("Saved ruleset '{}'", name)
-                    },
-                    snapshot: payload,
-                    author_id: claims.sub.clone(),
-                    author_email: claims.email.clone(),
-                },
-            )
-            .await
-            {
-                tracing::warn!(
-                    error = %err,
-                    ruleset = %name,
-                    tenant_id = %project_id,
-                    "Ruleset was published but history append failed"
-                );
-            }
-
-            let (status, result_status) = match existed {
-                Some(true) => (StatusCode::OK, "updated"),
-                Some(false) => (StatusCode::CREATED, "created"),
-                None => (StatusCode::ACCEPTED, "accepted"),
-            };
-
-            let body = Body::from(
-                serde_json::to_vec(&json!({
-                    "status": result_status,
-                    "name": name,
-                }))
-                .map_err(|e| {
-                    PlatformError::internal(format!("Failed to encode response: {}", e))
-                })?,
-            );
-
-            let mut resp = Response::new(body);
-            *resp.status_mut() = status;
-            resp.headers_mut().insert(
-                HeaderName::from_static("content-type"),
-                HeaderValue::from_static("application/json"),
-            );
-            Ok(resp)
-        }
-        SyncableRulesetWrite::Delete { name } => {
-            let existed = ruleset_exists_on_engine(state, base_url, project_id, &name).await;
-            if matches!(existed, Some(false)) {
-                return Err(PlatformError::ruleset_by_name_not_found(name));
-            }
-
-            publisher
-                .publish(SyncEvent::RuleDeleted {
-                    tenant_id: project_id.to_string(),
-                    name,
-                })
-                .await
-                .map_err(|e| {
-                    PlatformError::internal(format!(
-                        "Failed to publish ruleset deletion to NATS: {}",
-                        e
-                    ))
-                })?;
-
-            Ok(Response::builder()
-                .status(StatusCode::NO_CONTENT)
-                .body(Body::empty())
-                .unwrap())
-        }
-        SyncableRulesetWrite::Rollback { name } => {
-            let request: RollbackRequest = serde_json::from_slice(body_bytes)
-                .map_err(|e| PlatformError::invalid_rollback_payload(e.to_string()))?;
-            let current_ruleset =
-                fetch_ruleset_from_engine(state, base_url, project_id, &name).await?;
-            let rollback_ruleset =
-                fetch_ruleset_version_from_engine(state, base_url, project_id, &name, request.seq)
-                    .await?;
-
-            let from_version = current_ruleset
-                .get("config")
-                .and_then(|config| config.get("version"))
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string();
-            let to_version = rollback_ruleset
-                .get("config")
-                .and_then(|config| config.get("version"))
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string();
-
-            let rollback_json = serde_json::to_string(&rollback_ruleset).map_err(|e| {
-                PlatformError::internal(format!("Failed to serialize rollback ruleset: {}", e))
-            })?;
-            publisher
-                .publish_rule_put(
-                    publisher.default_prefix(),
-                    project_id,
-                    &name,
-                    rollback_json,
-                    &to_version,
-                    None,
-                    None,
-                )
-                .await
-                .map_err(|e| {
-                    PlatformError::internal(format!("Failed to publish rollback to NATS: {}", e))
-                })?;
-
-            if let Err(err) = append_history_entry_for_actor(
-                state,
-                HistoryActorParams {
-                    org_id: org_id.to_string(),
-                    project_id: project_id.to_string(),
-                    ruleset_name: name.clone(),
-                    source: RulesetHistorySource::Restore,
-                    action: format!("Rolled back '{}' to version #{}", name, request.seq),
-                    snapshot: rollback_ruleset,
-                    author_id: claims.sub.clone(),
-                    author_email: claims.email.clone(),
-                },
-            )
-            .await
-            {
-                tracing::warn!(
-                    error = %err,
-                    ruleset = %name,
-                    tenant_id = %project_id,
-                    seq = request.seq,
-                    "Rollback was published but history append failed"
-                );
-            }
-
-            let body = Body::from(
-                serde_json::to_vec(&json!({
-                    "status": "rolled_back",
-                    "name": name,
-                    "from_version": from_version,
-                    "to_version": to_version,
-                }))
-                .map_err(|e| {
-                    PlatformError::internal(format!("Failed to encode response: {}", e))
-                })?,
-            );
-
-            let mut resp = Response::new(body);
-            *resp.status_mut() = StatusCode::OK;
-            resp.headers_mut().insert(
-                HeaderName::from_static("content-type"),
-                HeaderValue::from_static("application/json"),
-            );
-            Ok(resp)
-        }
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct RollbackRequest {
-    seq: u32,
-}
-
-async fn fetch_ruleset_from_engine(
-    state: &AppState,
-    base_url: &str,
-    project_id: &str,
-    name: &str,
-) -> Result<serde_json::Value, PlatformError> {
-    let url = format!("{}/api/v1/rulesets/{}", base_url, name);
-    fetch_ruleset_json(state, project_id, &url)
-        .await
-        .map_err(|err| match err {
-            PlatformError::NotFound(_) => PlatformError::ruleset_by_name_not_found(name),
-            other => other,
-        })
-}
-
-async fn fetch_ruleset_version_from_engine(
-    state: &AppState,
-    base_url: &str,
-    project_id: &str,
-    name: &str,
-    seq: u32,
-) -> Result<serde_json::Value, PlatformError> {
-    let url = format!("{}/api/v1/rulesets/{}/versions/{}", base_url, name, seq);
-    fetch_ruleset_json(state, project_id, &url)
-        .await
-        .map_err(|err| match err {
-            PlatformError::NotFound(_) => PlatformError::ruleset_version_not_found(name, seq),
-            other => other,
-        })
-}
-
-async fn fetch_ruleset_json(
-    state: &AppState,
-    project_id: &str,
-    url: &str,
-) -> Result<serde_json::Value, PlatformError> {
-    let resp = state
-        .http_client
-        .get(url)
-        .header("X-Tenant-ID", project_id)
-        .send()
-        .await
-        .map_err(|e| PlatformError::internal(format!("Engine unreachable: {}", e)))?;
-
-    match resp.status() {
-        status if status.is_success() => resp.json::<serde_json::Value>().await.map_err(|e| {
-            PlatformError::internal(format!("Failed to decode engine response: {}", e))
-        }),
-        reqwest::StatusCode::NOT_FOUND => Err(PlatformError::not_found("Not found")),
-        status => {
-            let body = resp.text().await.unwrap_or_default();
-            Err(PlatformError::internal(format!(
-                "Engine request failed: HTTP {} — {}",
-                status, body
-            )))
-        }
-    }
-}
-
-async fn ruleset_exists_on_engine(
-    state: &AppState,
-    base_url: &str,
-    project_id: &str,
-    name: &str,
-) -> Option<bool> {
-    let url = format!("{}/api/v1/rulesets/{}", base_url, name);
-    match state
-        .http_client
-        .get(&url)
-        .header("X-Tenant-ID", project_id)
-        .send()
-        .await
-    {
-        Ok(resp) if resp.status().is_success() => Some(true),
-        Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => Some(false),
-        Ok(resp) => {
-            tracing::warn!(
-                status = %resp.status(),
-                ruleset = %name,
-                tenant_id = %project_id,
-                "Engine existence check returned unexpected status; proceeding with NATS publish"
-            );
-            None
-        }
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                ruleset = %name,
-                tenant_id = %project_id,
-                "Engine existence check failed; proceeding with NATS publish"
-            );
-            None
-        }
-    }
+    let (Ok(url), Ok(base)) = (
+        reqwest::Url::parse(engine_url),
+        reqwest::Url::parse(&format!("{base_url}/api/v1/")),
+    ) else {
+        return false;
+    };
+    let Some(path) = url.path().strip_prefix(base.path()) else {
+        return false;
+    };
+    *method == Method::POST
+        && matches!(
+            path.split('/').collect::<Vec<_>>()[..],
+            ["execute", _]
+                | ["execute", _, "batch"]
+                | ["execute-pipeline"]
+                | ["eval"]
+                | ["rulesets", _, "filter" | "test"]
+        )
 }
 
 fn to_reqwest_headers(headers: &HeaderMap) -> reqwest::header::HeaderMap {
@@ -630,25 +283,48 @@ fn to_reqwest_headers(headers: &HeaderMap) -> reqwest::header::HeaderMap {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parse_syncable_ruleset_write_supports_upsert_delete_and_rollback() {
-        assert!(matches!(
-            parse_syncable_ruleset_write(&Method::POST, "rulesets"),
-            Some(SyncableRulesetWrite::Upsert)
-        ));
-        assert!(matches!(
-            parse_syncable_ruleset_write(&Method::DELETE, "rulesets/fraud-check"),
-            Some(SyncableRulesetWrite::Delete { name }) if name == "fraud-check"
-        ));
-        assert!(matches!(
-            parse_syncable_ruleset_write(&Method::POST, "rulesets/fraud-check/rollback"),
-            Some(SyncableRulesetWrite::Rollback { name }) if name == "fraud-check"
-        ));
+    fn allowed(method: Method, rest: &str) -> bool {
+        let base = "http://engine:8080";
+        is_read_or_run(&method, &format!("{base}/api/v1/{rest}"), base)
     }
 
     #[test]
-    fn parse_syncable_ruleset_write_rejects_nested_names() {
-        assert!(parse_syncable_ruleset_write(&Method::DELETE, "rulesets/foo/bar").is_none());
-        assert!(parse_syncable_ruleset_write(&Method::POST, "rulesets/foo/bar/rollback").is_none());
+    fn rules_can_be_read_and_run() {
+        assert!(allowed(Method::GET, "rulesets/coupon/versions"));
+        for path in [
+            "execute/coupon",
+            "execute/coupon?trace=true",
+            "execute/coupon/batch",
+            "execute-pipeline",
+            "eval",
+            "rulesets/coupon/filter",
+            "rulesets/coupon/test",
+        ] {
+            assert!(allowed(Method::POST, path), "{path}");
+        }
+    }
+
+    #[test]
+    fn engines_cannot_be_changed() {
+        for (method, path) in [
+            (Method::POST, "rulesets"),
+            (Method::POST, "rulesets/"),
+            (Method::POST, "rulesets/coupon/rollback"),
+            (Method::DELETE, "rulesets/coupon"),
+            (Method::PUT, "data/limits"),
+            (Method::PUT, "config/audit-sample-rate"),
+            (Method::POST, "webhooks"),
+            (Method::POST, "tenants"),
+            (Method::POST, "admin/reload"),
+            // Not what they look like.
+            (Method::POST, "execute/../rulesets"),
+            (Method::POST, "execute/..\\rulesets"),
+            (Method::POST, "execute/%2e%2e/rulesets"),
+            (Method::POST, "rulesets?/test"),
+            (Method::POST, "../../execute/coupon"),
+            (Method::CONNECT, "execute/coupon"),
+        ] {
+            assert!(!allowed(method.clone(), path), "{method} {path}");
+        }
     }
 }

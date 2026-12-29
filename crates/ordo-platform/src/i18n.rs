@@ -421,6 +421,33 @@ fn translate_known_error(status: StatusCode, message: &str, locale: Locale) -> O
             "你不是该发布单的指定审批人",
             "你不是該發佈單的指定審批人",
         ),
+        (
+            StatusCode::CONFLICT,
+            "Other content was already released to this environment under this version number. Give the rule a new version number and release it again",
+        ) => tr(
+            locale,
+            "Other content was already released to this environment under this version number. Give the rule a new version number and release it again",
+            "这个版本号在该环境已经用于不同的内容，请给规则换一个新的版本号再发布",
+            "這個版本號在該環境已經用於不同的內容，請給規則換一個新的版本號再發佈",
+        ),
+        (
+            StatusCode::CONFLICT,
+            "Other content was released under this version number in the meantime. Submit the release again to get a new number",
+        ) => tr(
+            locale,
+            "Other content was released under this version number in the meantime. Submit the release again to get a new number",
+            "提交之后，这个版本号已经用于发布别的内容。请重新提交发布单，会自动换新的版本号",
+            "提交之後，這個版本號已經用於發佈別的內容。請重新提交發佈單，會自動換新的版本號",
+        ),
+        (
+            StatusCode::FORBIDDEN,
+            "Rules on engines cannot be changed through this proxy. Publish the rule or submit a release request",
+        ) => tr(
+            locale,
+            "Rules on engines cannot be changed through this proxy. Publish the rule or submit a release request",
+            "不能通过这个代理修改引擎上的规则，请发布规则或提交发布单",
+            "不能透過這個代理修改引擎上的規則，請發佈規則或提交發佈單",
+        ),
         (StatusCode::CONFLICT, "Published ruleset changes require a new version number") => tr(
             locale,
             "Published ruleset changes require a new version number",

@@ -48,6 +48,6 @@ curl -X POST https://<engine>/api/v1/execute/loan-approval \
 
 按 `code` 分支，从 `output` 读计算出的字段。Studio 的「接入」页会按你选的规则集填好这个调用，有 curl、Node、Python 和 Go 几种写法。
 
-如果业务系统只能访问平台，可以带着平台登录令牌走平台的代理：`POST /api/v1/engine/<project-id>/execute/loan-approval` 会被转发到绑定引擎的 `/api/v1/execute/loan-approval`。直接调用引擎更快。
+如果业务系统只能访问平台，可以带着平台登录令牌走平台的代理：`POST /api/v1/engine/<project-id>/execute/loan-approval` 会被转发到绑定引擎的 `/api/v1/execute/loan-approval`。直接调用引擎更快。代理只能读取和执行规则。改规则要走[发布](./releases)。
 
 引擎面向内网使用。API token、TLS 和限流见[运行服务](/zh/guide/server#访问控制)。

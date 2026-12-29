@@ -42,6 +42,7 @@ function headline({ action: name, detail }: ReleaseRequestHistoryEntry) {
 const FIELDS: Array<[string, string]> = [
   ['reason', 'reason'],
   ['version', 'version'],
+  ['renumbered_from', 'renumberedFrom'],
   ['environment_name', 'environment'],
   ['policy_name', 'policy'],
   ['total_batches', 'totalBatches'],

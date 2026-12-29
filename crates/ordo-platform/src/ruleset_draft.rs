@@ -22,14 +22,15 @@ use crate::{
     error::{ApiResult, PlatformError},
     models::{
         Claims, ConceptDefinition, DeploymentStatus, DraftConflictResponse, ProjectRuleset,
-        ProjectRulesetMeta, PublishRequest, RedeployRequest, ReleaseSubRuleDependency,
-        RulesetDeployment, RulesetHistoryEntry, RulesetHistorySource, SaveDraftRequest,
+        ProjectRulesetMeta, PublishRequest, RedeployRequest, ReleaseConcept,
+        ReleaseSubRuleDependency, RulesetDeployment, RulesetHistoryEntry, RulesetHistorySource,
+        SaveDraftRequest, SubRuleAsset, SubRuleScope,
     },
     rbac::{
         require_project_permission, PERM_DEPLOYMENT_REDEPLOY, PERM_DEPLOYMENT_VIEW,
         PERM_RULESET_EDIT, PERM_RULESET_PUBLISH, PERM_RULESET_VIEW,
     },
-    release::hash_json_value,
+    release::{hash_json_value, release_concept, renumber_draft, ReleaseContent},
     store::RULESET_VERSION_BUMP_REQUIRED,
     AppState,
 };
@@ -94,11 +95,15 @@ pub async fn save_draft(
     State(state): State<AppState>,
     Extension(claims): Extension<Claims>,
     Path((org_id, project_id, ruleset_name)): Path<(String, String, String)>,
-    Json(req): Json<SaveDraftRequest>,
+    Json(mut req): Json<SaveDraftRequest>,
 ) -> Result<Json<ProjectRuleset>, DraftSaveResponse> {
     require_project_permission(&state, &org_id, &project_id, &claims.sub, PERM_RULESET_EDIT)
         .await
         .map_err(DraftSaveResponse::Err)?;
+
+    // A rule is stored, released and executed under one name. Engines refuse content
+    // that calls itself something else.
+    req.ruleset.config.name = ruleset_name.clone();
 
     let id = Uuid::new_v4().to_string();
     let ruleset_value = serde_json::to_value(&req.ruleset).map_err(|e| {
@@ -352,8 +357,19 @@ pub async fn publish_draft(
         .get("config")
         .and_then(|c| c.get("version"))
         .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
         .unwrap_or("0.0.0")
         .to_string();
+
+    // Fixed here: this is what is sent, and what the deployment keeps for a later
+    // rollback or redeployment.
+    let (mut content, _) =
+        ReleaseContent::from_draft(&state, &org_id, &project_id, &ruleset_name, &draft.draft)
+            .await?;
+    let version = content
+        .claim_version(&state, &project_id, &ruleset_name, &env.id, &version)
+        .await?;
 
     // Create the deployment row up front as `Dispatched`; the worker running the
     // synthesized release flips it to `Success`/`Failed`.
@@ -366,45 +382,42 @@ pub async fn publish_draft(
         ruleset_name: ruleset_name.clone(),
         version: version.clone(),
         release_note: req.release_note.clone(),
-        snapshot: draft.draft.clone(),
+        snapshot: content.ruleset.clone(),
+        concepts: Some(content.concepts.clone()),
         deployed_at: Utc::now(),
         deployed_by: Some(claims.sub.clone()),
         status: DeploymentStatus::Dispatched,
     };
     state
         .store
-        .create_deployment(&deployment)
+        .reserve_deployment(&deployment, &content)
         .await
-        .map_err(PlatformError::Internal)?;
+        .map_err(crate::release::start_release_error)?;
 
-    // Inline sub-rules + enqueue the release. If either fails, the `Dispatched`
-    // deployment created above would otherwise orphan in "published, unconfirmed"
-    // forever, so settle it to `Failed` before returning the error.
-    let enqueue = async {
-        let inlined =
-            inline_sub_rules_into_draft(&state, &org_id, &project_id, draft.draft.clone()).await?;
-        enqueue_publish_release(
-            &state,
-            &org_id,
-            &project_id,
-            &ruleset_name,
-            &version,
-            inlined,
-            &dep_id,
-            &env,
-            &claims,
-            req.release_note.clone(),
-        )
-        .await
-    }
-    .await;
-    if let Err(e) = enqueue {
+    // If enqueueing fails, the `Dispatched` deployment created above would otherwise
+    // orphan in "published, unconfirmed" forever, so settle it to `Failed` before
+    // returning the error.
+    if let Err(e) = enqueue_publish_release(
+        &state,
+        &org_id,
+        &project_id,
+        &ruleset_name,
+        &version,
+        content,
+        &dep_id,
+        &env,
+        &claims,
+        req.release_note.clone(),
+    )
+    .await
+    {
         let _ = state
             .store
             .update_deployment_status(&dep_id, DeploymentStatus::Failed)
             .await;
         return Err(e);
     }
+    renumber_draft(&state, &draft, &version).await;
 
     let deployment = state
         .store
@@ -432,7 +445,7 @@ async fn enqueue_publish_release(
     project_id: &str,
     ruleset_name: &str,
     version: &str,
-    inlined_studio: serde_json::Value,
+    content: ReleaseContent,
     deployment_id: &str,
     env: &crate::models::ProjectEnvironment,
     claims: &Claims,
@@ -447,15 +460,18 @@ async fn enqueue_publish_release(
     // No bound servers → broadcast directly and record the publish (stays Dispatched);
     // there is no target for a release execution and no ack to wait on.
     if env.server_ids.is_empty() {
-        let concepts = state
-            .store
-            .get_concepts(org_id, project_id)
-            .await
-            .map_err(PlatformError::Internal)?;
-        let engine_json = studio_draft_to_engine_json_with_concepts(&inlined_studio, &concepts)?;
-        publish_via_nats(state, env, project_id, ruleset_name, &engine_json, version)
-            .await
-            .map_err(|e| PlatformError::internal(format!("NATS publish failed: {e}")))?;
+        crate::release::publish_release_via_nats(
+            state,
+            env,
+            project_id,
+            ruleset_name,
+            &content.engine,
+            version,
+            None,
+            None,
+        )
+        .await
+        .map_err(|e| PlatformError::internal(format!("NATS publish failed: {e}")))?;
 
         state
             .store
@@ -477,7 +493,7 @@ async fn enqueue_publish_release(
                 author_id: claims.sub.clone(),
                 author_email: user.email,
                 author_display_name: user.display_name,
-                snapshot: inlined_studio,
+                snapshot: content.ruleset,
             };
             let _ = state
                 .store
@@ -518,7 +534,7 @@ async fn enqueue_publish_release(
         project_id,
         ruleset_name,
         version,
-        inlined_studio,
+        content,
         deployment_id,
         env,
         claims,
@@ -552,14 +568,14 @@ async fn enqueue_publish_release(
 
 /// Build the auto-approved, all-at-once internal `ReleaseRequest` that backs a direct
 /// publish. `publish_deployment_id` links it to the deployment row the worker settles;
-/// `target_ruleset_snapshot` carries the inlined studio draft the worker pushes.
+/// the request snapshot carries the content the worker pushes.
 #[allow(clippy::too_many_arguments)]
 fn build_internal_publish_request(
     org_id: &str,
     project_id: &str,
     ruleset_name: &str,
     version: &str,
-    inlined_studio: serde_json::Value,
+    content: ReleaseContent,
     deployment_id: &str,
     env: &crate::models::ProjectEnvironment,
     claims: &Claims,
@@ -616,7 +632,8 @@ fn build_internal_publish_request(
                 ..Default::default()
             },
             affected_instance_count: affected,
-            target_ruleset_snapshot: Some(inlined_studio),
+            target_ruleset_snapshot: Some(content.ruleset),
+            concepts: Some(content.concepts),
             publish_deployment_id: Some(deployment_id.to_string()),
             ..Default::default()
         },
@@ -624,6 +641,7 @@ fn build_internal_publish_request(
         max_execution_attempts: 1,
         is_closed: false,
         approvals: Vec::new(),
+        updates_since_submission: Vec::new(),
     }
 }
 
@@ -702,6 +720,7 @@ pub async fn redeploy(
         .get_deployment(&project_id, &deployment_id)
         .await
         .map_err(PlatformError::Internal)?
+        .filter(|deployment| deployment.ruleset_name == ruleset_name)
         .ok_or_else(|| PlatformError::not_found("Deployment not found"))?;
 
     let env = state
@@ -711,19 +730,27 @@ pub async fn redeploy(
         .map_err(PlatformError::Internal)?
         .ok_or_else(|| PlatformError::not_found("Environment not found"))?;
 
-    // Re-inline sub-rules before rolling the snapshot out again. A direct publish
-    // stores the *authored* (un-inlined) draft in its deployment row, and older
-    // rows predate inlining entirely, so dispatching the stored snapshot verbatim
-    // would ship a ruleset whose SubRule steps reference a graph that isn't there
-    // (studio→engine conversion drops the dangling reference silently). Inlining is
-    // idempotent — an already-inlined graph is left untouched (see the
-    // `sub_rules.contains_key` guard in `inline_sub_rules_with_manifest`) — so this
-    // heals old/direct-publish rows and no-ops on already-inlined ones. Do it before
-    // creating the row so a now-missing sub-rule fails fast without orphaning a
-    // `Dispatched` deployment.
-    let inlined =
-        inline_sub_rules_into_draft(&state, &org_id, &project_id, original.snapshot.clone())
-            .await?;
+    // Exactly what was sent then. Only deployments from before that was recorded take
+    // what they lack from the project as it is now. Do it before creating the row so a
+    // now-missing sub-rule fails fast without orphaning a `Dispatched` deployment.
+    let mut content = ReleaseContent::from_stored(
+        &state,
+        &org_id,
+        &project_id,
+        &ruleset_name,
+        &original.snapshot,
+        original.concepts.as_ref(),
+    )
+    .await?;
+    let version = content
+        .claim_version(
+            &state,
+            &project_id,
+            &ruleset_name,
+            &env.id,
+            &original.version,
+        )
+        .await?;
 
     let dep_id = Uuid::new_v4().to_string();
     let deployment = RulesetDeployment {
@@ -732,18 +759,19 @@ pub async fn redeploy(
         environment_id: env.id.clone(),
         environment_name: Some(env.name.clone()),
         ruleset_name: ruleset_name.clone(),
-        version: original.version.clone(),
+        version: version.clone(),
         release_note: req.release_note.clone(),
-        snapshot: inlined.clone(),
+        snapshot: content.ruleset.clone(),
+        concepts: Some(content.concepts.clone()),
         deployed_at: Utc::now(),
         deployed_by: Some(claims.sub.clone()),
         status: DeploymentStatus::Dispatched,
     };
     state
         .store
-        .create_deployment(&deployment)
+        .reserve_deployment(&deployment, &content)
         .await
-        .map_err(PlatformError::Internal)?;
+        .map_err(crate::release::start_release_error)?;
 
     // Roll it out through the release engine, exactly like a fresh publish (async,
     // worker-settled). On enqueue failure, settle the `Dispatched` row to `Failed`
@@ -753,8 +781,8 @@ pub async fn redeploy(
         &org_id,
         &project_id,
         &ruleset_name,
-        &original.version,
-        inlined,
+        &version,
+        content,
         &dep_id,
         &env,
         &claims,
@@ -805,7 +833,6 @@ pub(crate) async fn inline_sub_rules_with_manifest(
     project_id: &str,
     draft: serde_json::Value,
 ) -> ApiResult<InlineSubRuleSnapshot> {
-    use crate::models::SubRuleScope;
     use ordo_studio_format::types::{
         ruleset::StudioSubRuleGraph,
         step::{StudioStep, StudioStepKind},
@@ -862,26 +889,11 @@ pub(crate) async fn inline_sub_rules_with_manifest(
         }
         visited.insert(ref_name.clone());
 
-        // Try project scope first, then org scope.
-        let (asset, scope) = match state
-            .store
-            .get_sub_rule_asset(org_id, SubRuleScope::Project, Some(project_id), &ref_name)
-            .await
-            .map_err(PlatformError::Internal)?
-        {
-            Some(asset) => (asset, SubRuleScope::Project),
-            None => (
-                state
-                    .store
-                    .get_sub_rule_asset(org_id, SubRuleScope::Org, None, &ref_name)
-                    .await
-                    .map_err(PlatformError::Internal)?
-                    .ok_or_else(|| {
-                        PlatformError::bad_request(format!("Sub-rule '{}' not found", ref_name))
-                    })?,
-                SubRuleScope::Org,
-            ),
-        };
+        let (asset, scope) = current_sub_rule(state, org_id, project_id, &ref_name)
+            .await?
+            .ok_or_else(|| {
+                PlatformError::bad_request(format!("Sub-rule '{}' not found", ref_name))
+            })?;
 
         let asset_draft = asset.draft.clone();
         let sub: StudioRuleSet = serde_json::from_value(asset_draft.clone()).map_err(|e| {
@@ -922,17 +934,27 @@ pub(crate) async fn inline_sub_rules_with_manifest(
     })
 }
 
-pub(crate) async fn inline_sub_rules_into_draft(
+/// The sub-rule a name stands for now: the project's own first, then the organization's.
+pub(crate) async fn current_sub_rule(
     state: &AppState,
     org_id: &str,
     project_id: &str,
-    draft: serde_json::Value,
-) -> ApiResult<serde_json::Value> {
-    Ok(
-        inline_sub_rules_with_manifest(state, org_id, project_id, draft)
-            .await?
-            .draft,
-    )
+    name: &str,
+) -> ApiResult<Option<(SubRuleAsset, SubRuleScope)>> {
+    for (scope, project_id) in [
+        (SubRuleScope::Project, Some(project_id)),
+        (SubRuleScope::Org, None),
+    ] {
+        let asset = state
+            .store
+            .get_sub_rule_asset(org_id, scope.clone(), project_id, name)
+            .await
+            .map_err(PlatformError::Internal)?;
+        if let Some(asset) = asset {
+            return Ok(Some((asset, scope)));
+        }
+    }
+    Ok(None)
 }
 
 fn safe_runtime_name(value: &str) -> String {
@@ -1252,7 +1274,9 @@ fn materialize_sub_rule_runtime(draft: &mut StudioRuleSet) {
         let before = draft.sub_rules.len();
         materialize_terminal_propagation_for_steps(&mut draft.steps, &mut draft.sub_rules);
 
-        let names = draft.sub_rules.keys().cloned().collect::<Vec<_>>();
+        // In a fixed order: the same rule has to give the same engine ruleset every time.
+        let mut names = draft.sub_rules.keys().cloned().collect::<Vec<_>>();
+        names.sort();
         for name in names {
             if let Some(mut graph) = draft.sub_rules.remove(&name) {
                 materialize_terminal_propagation_for_steps(&mut graph.steps, &mut draft.sub_rules);
@@ -1273,83 +1297,41 @@ fn materialize_concepts_into_engine_ruleset(
     ruleset: &mut RuleSet,
     concepts: &[ConceptDefinition],
 ) -> ApiResult<()> {
-    let shared: Vec<ordo_studio_format::ConceptDefinition> = concepts
-        .iter()
-        .map(|c| ordo_studio_format::ConceptDefinition {
-            name: c.name.clone(),
-            expression: c.expression.clone(),
-            dependencies: c.dependencies.clone(),
-            data_type: None,
-            description: None,
-        })
-        .collect();
+    let shared: Vec<ReleaseConcept> = concepts.iter().map(release_concept).collect();
     ordo_studio_format::materialize_concepts(ruleset, &shared)
         .map_err(|e| PlatformError::bad_request(e.to_string()))
 }
 
-pub(crate) fn studio_draft_to_engine_json_with_concepts(
-    draft: &serde_json::Value,
-    concepts: &[ConceptDefinition],
-) -> ApiResult<serde_json::Value> {
+pub(crate) fn studio_draft_to_engine(draft: &serde_json::Value) -> ApiResult<RuleSet> {
     // Drafts seeded from a template are stored in engine format (steps as a map),
     // while studio-saved drafts are studio format (steps as an array). If the draft
     // is already engine format, parse it directly instead of through the studio
     // converter (which would fail with "expected a sequence").
     if draft_is_engine_format(draft) {
-        let mut engine: RuleSet = serde_json::from_value(draft.clone()).map_err(|e| {
+        return serde_json::from_value(draft.clone()).map_err(|e| {
             PlatformError::bad_request(format!("Draft is not valid engine format: {}", e))
-        })?;
-        materialize_concepts_into_engine_ruleset(&mut engine, concepts)?;
-        return serde_json::to_value(&engine)
-            .map_err(|e| PlatformError::internal(format!("Engine serialization failed: {}", e)));
+        });
     }
 
     let mut studio: StudioRuleSet = serde_json::from_value(draft.clone()).map_err(|e| {
         PlatformError::bad_request(format!("Draft is not valid studio format: {}", e))
     })?;
     materialize_sub_rule_runtime(&mut studio);
-    let mut engine: RuleSet =
-        studio
-            .try_into()
-            .map_err(|e: ordo_studio_format::ConvertError| {
-                PlatformError::bad_request(format!("Draft conversion failed: {}", e))
-            })?;
-    materialize_concepts_into_engine_ruleset(&mut engine, concepts)?;
-    serde_json::to_value(&engine)
-        .map_err(|e| PlatformError::internal(format!("Engine serialization failed: {}", e)))
+    studio
+        .try_into()
+        .map_err(|e: ordo_studio_format::ConvertError| {
+            PlatformError::bad_request(format!("Draft conversion failed: {}", e))
+        })
 }
 
-async fn publish_via_nats(
-    state: &AppState,
-    env: &crate::models::ProjectEnvironment,
-    project_id: &str,
-    ruleset_name: &str,
-    ruleset_json: &serde_json::Value,
-    version: &str,
-) -> anyhow::Result<()> {
-    let publisher = state
-        .sync_publisher
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("NATS not configured"))?;
-
-    let json_str = serde_json::to_string(ruleset_json)?;
-
-    let prefix = env
-        .nats_subject_prefix
-        .as_deref()
-        .unwrap_or(&state.config.nats_subject_prefix);
-
-    publisher
-        .publish_rule_put(
-            prefix,
-            project_id,
-            ruleset_name,
-            json_str,
-            version,
-            None,
-            None,
-        )
-        .await
+pub(crate) fn engine_to_json_with_concepts(
+    mut engine: RuleSet,
+    concepts: &[ReleaseConcept],
+) -> ApiResult<serde_json::Value> {
+    ordo_studio_format::materialize_concepts(&mut engine, concepts)
+        .map_err(|e| PlatformError::bad_request(e.to_string()))?;
+    serde_json::to_value(&engine)
+        .map_err(|e| PlatformError::internal(format!("Engine serialization failed: {}", e)))
 }
 
 async fn seed_draft_from_history(
@@ -1400,7 +1382,6 @@ impl axum::response::IntoResponse for DraftSaveResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::FactDataType;
     use ordo_studio_format::CONCEPT_PRELUDE_STEP_ID;
 
     #[test]
@@ -1454,17 +1435,17 @@ mod tests {
                 }
             ]
         });
-        let concepts = vec![ConceptDefinition {
+        let concepts = vec![ReleaseConcept {
             name: "vip_eligible".to_string(),
-            data_type: FactDataType::Boolean,
             expression: "user_vip_level >= 2 && cart_amount >= 200".to_string(),
             dependencies: vec![],
+            data_type: None,
             description: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
         }];
 
-        let engine = studio_draft_to_engine_json_with_concepts(&draft, &concepts).unwrap();
+        let engine =
+            engine_to_json_with_concepts(studio_draft_to_engine(&draft).unwrap(), &concepts)
+                .unwrap();
 
         assert_eq!(
             engine["config"]["entry_step"].as_str(),

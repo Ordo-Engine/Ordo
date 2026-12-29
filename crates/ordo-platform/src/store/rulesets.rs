@@ -1,4 +1,5 @@
 use super::*;
+use crate::release::ReleaseContent;
 
 /// Decide whether an optimistic-locked draft save must be rejected as a
 /// `conflict`.
@@ -13,6 +14,72 @@ fn draft_save_conflicts(current_seq: i64, expected_seq: i64) -> bool {
     current_seq != expected_seq
 }
 
+pub(super) async fn lock_release_target(
+    executor: impl PgExecutor<'_>,
+    project: &str,
+    name: &str,
+    environment: &str,
+) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!(
+            "ordo-platform:release-target:{project}:{environment}:{name}"
+        ))
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
+/// The content released to an environment under one version number: every
+/// deployment, and every release request that was not turned down. With `releasing`,
+/// the request about to start, only what other releases already sent counts.
+pub(super) async fn version_taken_by_other_content(
+    executor: impl PgExecutor<'_>,
+    project_id: &str,
+    ruleset_name: &str,
+    environment_id: &str,
+    version: &str,
+    releasing: Option<&str>,
+    content: &ReleaseContent,
+) -> Result<bool> {
+    let rows = sqlx::query(
+        "SELECT d.snapshot, d.concepts
+             FROM ruleset_deployments d
+             WHERE d.project_id = $1 AND d.ruleset_name = $2 AND d.environment_id = $3
+               AND d.version = $4
+               AND NOT EXISTS (
+                   SELECT 1 FROM release_requests own
+                   WHERE own.id = $5
+                     AND own.request_snapshot->>'publish_deployment_id' = d.id
+               )
+             UNION
+             SELECT r.request_snapshot->'target_ruleset_snapshot',
+                    NULLIF(r.request_snapshot->'concepts', 'null'::jsonb)
+             FROM release_requests r
+             WHERE r.project_id = $1 AND r.ruleset_name = $2 AND r.environment_id = $3
+               AND r.version = $4
+               AND r.status NOT IN ('rejected', 'cancelled')
+               AND jsonb_typeof(r.request_snapshot->'target_ruleset_snapshot') = 'object'
+               AND ($5::text IS NULL OR (r.id <> $5 AND EXISTS (
+                   SELECT 1 FROM release_executions e WHERE e.release_request_id = r.id
+               )))",
+    )
+    .bind(project_id)
+    .bind(ruleset_name)
+    .bind(environment_id)
+    .bind(version)
+    .bind(releasing)
+    .fetch_all(executor)
+    .await?;
+    for row in rows {
+        let snapshot: sqlx::types::Json<JsonValue> = row.try_get(0)?;
+        let concepts: Option<sqlx::types::Json<Vec<ReleaseConcept>>> = row.try_get(1)?;
+        if !content.is_same_as(&snapshot.0, concepts.as_ref().map(|value| &value.0)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) async fn insert_deployment(
     executor: impl PgExecutor<'_>,
     dep: &RulesetDeployment,
@@ -20,8 +87,8 @@ pub(super) async fn insert_deployment(
     sqlx::query(
         "INSERT INTO ruleset_deployments
          (id, project_id, environment_id, ruleset_name, version, release_note, snapshot,
-          deployed_at, deployed_by, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+          deployed_at, deployed_by, status, concepts)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(&dep.id)
     .bind(&dep.project_id)
@@ -33,6 +100,7 @@ pub(super) async fn insert_deployment(
     .bind(dep.deployed_at)
     .bind(&dep.deployed_by)
     .bind(dep.status.to_string())
+    .bind(dep.concepts.as_ref().map(sqlx::types::Json))
     .execute(executor)
     .await?;
     Ok(())
@@ -50,7 +118,7 @@ pub(super) async fn find_successful_deployment(
 ) -> Result<Option<RulesetDeployment>> {
     let row = sqlx::query(
         "SELECT d.id, d.project_id, d.environment_id, e.name AS environment_name,
-                d.ruleset_name, d.version, d.release_note, d.snapshot,
+                d.ruleset_name, d.version, d.release_note, d.snapshot, d.concepts,
                 d.deployed_at, d.deployed_by, d.status
          FROM ruleset_deployments d
          LEFT JOIN project_environments e ON e.id = d.environment_id
@@ -366,6 +434,114 @@ impl PlatformStore {
         Ok(())
     }
 
+    pub(crate) async fn version_taken(
+        &self,
+        project: &str,
+        name: &str,
+        env: &str,
+        version: &str,
+        content: &ReleaseContent,
+    ) -> Result<bool> {
+        version_taken_by_other_content(&self.pool, project, name, env, version, None, content).await
+    }
+
+    /// Reserve the number before publishing, including broadcasts without a worker.
+    pub(crate) async fn reserve_deployment(
+        &self,
+        dep: &RulesetDeployment,
+        content: &ReleaseContent,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        lock_release_target(
+            &mut *tx,
+            &dep.project_id,
+            &dep.ruleset_name,
+            &dep.environment_id,
+        )
+        .await?;
+        if version_taken_by_other_content(
+            &mut *tx,
+            &dep.project_id,
+            &dep.ruleset_name,
+            &dep.environment_id,
+            &dep.version,
+            None,
+            content,
+        )
+        .await?
+        {
+            return Err(RolloutConflict::Version.into());
+        }
+        insert_deployment(&mut *tx, dep).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Every version number a ruleset was saved, submitted or released with.
+    pub async fn list_used_versions(
+        &self,
+        project_id: &str,
+        ruleset_name: &str,
+    ) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT version FROM ruleset_deployments WHERE project_id = $1 AND ruleset_name = $2
+             UNION
+             SELECT version FROM release_requests WHERE project_id = $1 AND ruleset_name = $2
+             UNION
+             SELECT snapshot #>> '{config,version}' FROM ruleset_history
+             WHERE project_id = $1 AND ruleset_name = $2
+               AND source IN ('create', 'save', 'restore', 'publish')
+               AND snapshot #>> '{config,version}' IS NOT NULL",
+        )
+        .bind(project_id)
+        .bind(ruleset_name)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Give a draft the number its content is released under, unless it was edited since
+    /// it was read. Nothing else changes, so editors that have it open stay valid.
+    pub async fn renumber_draft(&self, draft: &ProjectRuleset, version: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE project_rulesets
+             SET draft = jsonb_set(draft, '{config,version}', to_jsonb($4::text))
+             WHERE project_id = $1 AND name = $2 AND draft_seq = $3",
+        )
+        .bind(&draft.meta.project_id)
+        .bind(&draft.meta.name)
+        .bind(draft.meta.draft_seq)
+        .bind(version)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Added at startup and not as a numbered migration, so that the previous release
+    /// still starts on this database: sqlx refuses migrations it doesn't know.
+    pub(crate) async fn add_deployment_concepts(&self) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        // The API and the worker start at the same time.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext('ruleset_deployments.concepts'))")
+            .execute(&mut *tx)
+            .await?;
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM pg_attribute
+                 WHERE attrelid = 'ruleset_deployments'::regclass AND attname = 'concepts'
+                   AND NOT attisdropped
+             )",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !exists {
+            sqlx::query("ALTER TABLE ruleset_deployments ADD COLUMN concepts JSONB")
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn create_deployment(&self, dep: &RulesetDeployment) -> Result<()> {
         insert_deployment(&self.pool, dep).await
     }
@@ -423,14 +599,14 @@ impl PlatformStore {
         let result = sqlx::query(
             "INSERT INTO ruleset_deployments
              (id, project_id, environment_id, ruleset_name, version, release_note, snapshot,
-              deployed_at, deployed_by, status)
+              deployed_at, deployed_by, status, concepts)
              SELECT h.release_execution_id, r.project_id, r.environment_id, r.ruleset_name,
                     restored.version, 'Rollback for release ' || r.id, restored.snapshot,
-                    h.created_at, NULL, 'success'
+                    h.created_at, NULL, 'success', restored.concepts
              FROM release_request_history h
              JOIN release_requests r ON r.id = h.release_request_id
              CROSS JOIN LATERAL (
-                 SELECT d.version, d.snapshot
+                 SELECT d.version, d.snapshot, d.concepts
                  FROM ruleset_deployments d
                  WHERE d.project_id = r.project_id
                    AND d.ruleset_name = r.ruleset_name
@@ -486,7 +662,7 @@ impl PlatformStore {
         let rows = if let Some(name) = ruleset_name {
             sqlx::query(
                 "SELECT d.id, d.project_id, d.environment_id, e.name AS environment_name,
-                        d.ruleset_name, d.version, d.release_note, d.snapshot,
+                        d.ruleset_name, d.version, d.release_note, d.snapshot, d.concepts,
                         d.deployed_at, d.deployed_by, d.status
                  FROM ruleset_deployments d
                  LEFT JOIN project_environments e ON e.id = d.environment_id
@@ -501,7 +677,7 @@ impl PlatformStore {
         } else {
             sqlx::query(
                 "SELECT d.id, d.project_id, d.environment_id, e.name AS environment_name,
-                        d.ruleset_name, d.version, d.release_note, d.snapshot,
+                        d.ruleset_name, d.version, d.release_note, d.snapshot, d.concepts,
                         d.deployed_at, d.deployed_by, d.status
                  FROM ruleset_deployments d
                  LEFT JOIN project_environments e ON e.id = d.environment_id
@@ -523,7 +699,7 @@ impl PlatformStore {
     ) -> Result<Option<RulesetDeployment>> {
         let row = sqlx::query(
             "SELECT d.id, d.project_id, d.environment_id, e.name AS environment_name,
-                    d.ruleset_name, d.version, d.release_note, d.snapshot,
+                    d.ruleset_name, d.version, d.release_note, d.snapshot, d.concepts,
                     d.deployed_at, d.deployed_by, d.status
              FROM ruleset_deployments d
              LEFT JOIN project_environments e ON e.id = d.environment_id
@@ -540,6 +716,7 @@ impl PlatformStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::release::ReleaseContent;
 
     #[test]
     fn stale_expected_seq_is_a_conflict() {

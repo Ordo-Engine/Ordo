@@ -128,6 +128,7 @@ export default {
   },
   workbench: {
     type: {
+      concept: 'Concept',
       decision: 'Decision',
       action: 'Action',
       terminal: 'Result',
@@ -200,6 +201,19 @@ export default {
     noBaseline:
       'The content of live version {version} was not found, so only the steps changed on submission are listed.',
     subRuleUnknown: 'Cannot compare sub-rule {name}: one of the versions was saved without it',
+    updatedSince: 'Edited after submission and not part of this release: {names}.',
+    renumbered:
+      'The version was changed from {old} to {version} because {environment} already has different content under {old}.',
+    notFrozenYet:
+      'This request was submitted before concepts were saved with requests. It will use the concepts as they are when it runs.',
+    notFrozen:
+      'This request was submitted before concepts were saved with requests. It used the concepts as they were when it ran.',
+    conceptsUnknown:
+      'Live version {version} was released without saving its concepts, so they cannot be compared. The concepts in this release are listed below.',
+    rollbackNotFrozen:
+      'What was sent as {version} was not fully saved. Missing concepts and sub-rules are taken as they are now.',
+    conceptAffects: 'affects this rule',
+    conceptAffectsVia: 'affects this rule through {names}',
     executeConfirm: 'Release {name} {version} to {environment}? This affects {count} instance(s).',
     progress: '{done} of {total} instances',
     lastExecution: 'Latest execution',
@@ -252,6 +266,7 @@ export default {
       mapping: 'Passed out',
       tags: 'Tags',
       group: 'Group',
+      expression: 'Expression',
       details: 'Other settings',
       inputs: 'Input fields',
       outputs: 'Output fields',
@@ -1401,6 +1416,11 @@ export default {
     redeploy: 'Redeploy',
     redeploying: 'Redeploying...',
     redeploySuccess: 'Redeployed successfully',
+    renumbered:
+      'Redeployed as {version} because this environment already has different content under {old}.',
+    notFrozen: 'Content not fully saved',
+    notFrozenHint:
+      'What was sent then was not fully saved. Missing concepts and sub-rules are taken as they are now.',
     noDeployments: 'No deployments yet',
     statusQueued: 'Queued',
     statusDispatched: 'Dispatching',
@@ -1599,6 +1619,7 @@ export default {
     systemActor: 'System',
     rawDetail: 'View raw detail',
     historyField: {
+      renumberedFrom: 'Original version',
       reason: 'Reason',
       version: 'Version',
       environment: 'Environment',
@@ -1610,6 +1631,7 @@ export default {
       waitSeconds: 'Wait seconds',
     },
     historyActionMap: {
+      content_not_frozen: 'Content not fully saved, missing parts taken as they were at this time',
       setup_dependency_missing: 'Required data missing',
       rollback_aborted: 'Rollback aborted',
       rollback_publish_failed: 'Sending rollback failed',

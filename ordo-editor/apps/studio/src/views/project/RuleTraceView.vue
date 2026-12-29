@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/stores/auth';
 import { rulesetDraftApi } from '@/api/platform-client';
 import RuleTraceRunner from '@/components/trace/RuleTraceRunner.vue';
 import type { ProjectRulesetMeta } from '@/api/types';
 
 const route = useRoute();
-const { t } = useI18n();
 const auth = useAuthStore();
 
 const orgId = computed(() => route.params.orgId as string);

@@ -81,6 +81,7 @@ const arrowPoints = computed(() =>
   arrow({ x: props.targetX, y: props.targetY }, props.targetPosition)
 );
 const labelWidth = computed(() =>
+  // eslint-disable-next-line no-control-regex
   Array.from(displayLabel.value).reduce((w, c) => w + (/[^\x00-\x7F]/.test(c) ? 12 : 7), 14)
 );
 

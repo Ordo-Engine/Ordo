@@ -364,6 +364,8 @@ const nodeDragPreviewLabel = computed(() => {
       return t('step.terminal');
     case 'sub_rule':
       return t('step.subRule');
+    default:
+      return '';
   }
 });
 
@@ -379,6 +381,8 @@ const nodeDragPreviewTypeLabel = computed(() => {
       return t('step.typeTerminal');
     case 'sub_rule':
       return t('step.typeSubRule');
+    default:
+      return '';
   }
 });
 
@@ -1302,7 +1306,7 @@ function createStep(type: NodeCreationType, id: string): Step {
         name: t('step.terminal'),
         code: 'RESULT',
       });
-    case 'sub_rule':
+    case 'sub_rule': {
       const firstAsset =
         props.managedSubRules.find((asset) => asset.scope === 'project') ??
         props.managedSubRules[0];
@@ -1318,6 +1322,7 @@ function createStep(type: NodeCreationType, id: string): Step {
         },
         nextStepId: '',
       });
+    }
   }
 }
 

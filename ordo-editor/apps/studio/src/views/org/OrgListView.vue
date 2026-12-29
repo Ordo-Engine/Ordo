@@ -40,17 +40,6 @@ function subOrgsOf(parentId: string) {
   return orgStore.orgs.filter((o) => o.parent_org_id === parentId);
 }
 
-function isAdmin(orgId: string): boolean {
-  if (!auth.user) return false;
-  const org = orgStore.orgs.find((o) => o.id === orgId);
-  if (!org) return false;
-  // Check via currentOrg members if this is the currently loaded org
-  if (orgStore.currentOrg?.id === orgId) {
-    return orgStore.canAdmin(auth.user.id);
-  }
-  return false;
-}
-
 onMounted(async () => {
   await systemStore.fetchConfig();
   // For each root org the user has loaded, pre-fetch sub-orgs

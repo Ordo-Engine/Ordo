@@ -24,8 +24,8 @@ importers:
         specifier: ^9.1.0
         version: 9.1.0(eslint@8.55.0)
       eslint-plugin-vue:
-        specifier: ^9.19.0
-        version: 9.19.0(eslint@8.55.0)
+        specifier: ^9.19.1
+        version: 9.19.1(eslint@8.55.0)
       prettier:
         specifier: ^3.1.0
         version: 3.1.0
@@ -3587,8 +3587,8 @@ packages:
       eslint: 8.55.0
     dev: true
 
-  /eslint-plugin-vue@9.19.0(eslint@8.55.0):
-    resolution: {integrity: sha512-6j/rfO9RJtrJ/l9Lk60uMw/rH2VNIDko9uL0FE9c5d1TW500/UxrCKeUkrPXNqVBEaSbc4/8ZNjluw4nGFjJ+Q==}
+  /eslint-plugin-vue@9.19.1(eslint@8.55.0):
+    resolution: {integrity: sha512-2+DZhbD1HrHXGcKW7roJhPZW6m+gU5/9uRNoT7dxlLlIhcStsECoYr5WFFtn6UY4IWIrC7Gzp7Y2kK47wdSPVQ==}
     engines: {node: ^14.17.0 || >=16.0.0}
     peerDependencies:
       eslint: ^6.2.0 || ^7.0.0 || ^8.0.0

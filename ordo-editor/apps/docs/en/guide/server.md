@@ -36,7 +36,7 @@ docker run -p 8080:8080 -v "$PWD/rules:/data/rules" --user "$(id -u):$(id -g)" \
 
 The folder must be writable from inside the container. On Linux, `--user` runs the container as you so it can write to your folder.
 
-To pick up files that change on disk (from git or a deploy script), add `--watch-rules`. To reload by hand, call `POST /api/v1/admin/reload`.
+To pick up files that change on disk (from git or a deploy script), add `--watch-rules`. To reload by hand, call `POST /api/v1/admin/reload`. It answers `"status": "reloaded"`, or `"partial"` with the files it could not load under `failed`; rules from those files keep running with their previous content.
 
 ## Call a rule
 

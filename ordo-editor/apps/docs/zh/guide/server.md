@@ -36,7 +36,7 @@ docker run -p 8080:8080 -v "$PWD/rules:/data/rules" --user "$(id -u):$(id -g)" \
 
 容器里要能写这个目录。在 Linux 上，`--user` 让容器以你的身份运行，才能写你的目录。
 
-磁盘上的文件被 git 或部署脚本改了之后要自动加载，加 `--watch-rules`。也可以手动调用 `POST /api/v1/admin/reload`。
+磁盘上的文件被 git 或部署脚本改了之后要自动加载，加 `--watch-rules`。也可以手动调用 `POST /api/v1/admin/reload`：全部加载成功时返回 `"status": "reloaded"`；有文件加载不了时返回 `"partial"`，并在 `failed` 里列出这些文件，对应的规则继续按原来的内容运行。
 
 ## 调用规则
 

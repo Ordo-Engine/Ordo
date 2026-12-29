@@ -3,23 +3,22 @@
 //! Uses the `notify` crate to monitor `--rules-dir` for changes.
 //! Debounces events (200 ms) and filters to `.json` / `.yaml` / `.yml` files.
 //!
-//! Writer instances maintain a `RecentWrites` set to suppress reloads for
-//! files they just persisted themselves (self-write suppression).
+//! Files the engine wrote itself are recognised by their content in
+//! `RecentWrites` and not loaded again (self-write suppression).
 //! If the watcher fails to start, falls back to a 30-second full-scan polling loop.
 
 use crate::metrics;
 use crate::store::RuleStore;
 use crate::tenant::TenantManager;
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::collections::HashSet;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{watch, RwLock};
 use tracing::{debug, error, info, warn};
-
-/// How long to remember self-writes to suppress watcher echoes.
-const SELF_WRITE_TTL: Duration = Duration::from_secs(2);
 
 /// Polling interval when the native watcher is unavailable.
 const POLL_INTERVAL: Duration = Duration::from_secs(30);
@@ -27,36 +26,57 @@ const POLL_INTERVAL: Duration = Duration::from_secs(30);
 /// Debounce window for coalescing rapid file-system events.
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(200);
 
-/// Tracks files recently written by **this** process so the watcher
-/// doesn't trigger a redundant reload.
+/// What **this** process last wrote to each rule file, so the watcher doesn't
+/// trigger a redundant reload.
+///
+/// Goes by content, not by time: somebody else's edit counts no matter how soon
+/// after our own write it comes.
 ///
 /// Uses `std::sync::Mutex` (not tokio) so it can be called from both
 /// sync (`RuleStore::persist_ruleset`) and async contexts.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct RecentWrites {
-    entries: Mutex<Vec<(PathBuf, Instant)>>,
+    /// Hash of the content we left in the file, `None` when we deleted it.
+    entries: Mutex<HashMap<PathBuf, Option<u64>>>,
 }
 
 impl RecentWrites {
     pub fn new() -> Self {
-        Self {
-            entries: Mutex::new(Vec::new()),
+        Self::default()
+    }
+
+    /// Record that we just wrote `content` to `path`.
+    pub fn record_write(&self, path: PathBuf, content: &[u8]) {
+        self.record(path, Some(content_hash(content)));
+    }
+
+    /// Record that we just deleted `path`.
+    pub fn record_delete(&self, path: PathBuf) {
+        self.record(path, None);
+    }
+
+    fn record(&self, path: PathBuf, state: Option<u64>) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.insert(path, state);
+    }
+
+    /// Whether `path` is as we left it. If not, somebody else changed it, and what
+    /// we wrote before no longer counts.
+    fn is_own_state(&self, path: &Path) -> bool {
+        let on_disk = std::fs::read(path).ok().map(|c| content_hash(&c));
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let own = entries.get(path) == Some(&on_disk);
+        if !own {
+            entries.remove(path);
         }
+        own
     }
+}
 
-    /// Record that we just wrote `path`. The entry expires after [`SELF_WRITE_TTL`].
-    pub fn record(&self, path: PathBuf) {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.retain(|(_, ts)| ts.elapsed() < SELF_WRITE_TTL);
-        entries.push((path, Instant::now()));
-    }
-
-    /// Returns `true` if `path` was written by us recently.
-    pub fn contains(&self, path: &Path) -> bool {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.retain(|(_, ts)| ts.elapsed() < SELF_WRITE_TTL);
-        entries.iter().any(|(p, _)| p == path)
-    }
+fn content_hash(content: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Determines whether a path is a rule file we should react to.
@@ -202,11 +222,6 @@ async fn process_changes(
     recent_writes: &Arc<RecentWrites>,
 ) {
     for path in paths {
-        if recent_writes.contains(&path) {
-            debug!("Skipping self-written file {:?}", path);
-            continue;
-        }
-
         if is_tenant_config(&path) {
             if let Err(e) = tenant_manager.reload().await {
                 error!("Failed to reload tenant config from {:?}: {}", path, e);
@@ -217,13 +232,18 @@ async fn process_changes(
             continue;
         }
 
-        if store.read().await.is_data_file(&path) {
+        // Look at the file only under the lock: the engine writes it under the lock too.
+        let mut store_guard = store.write().await;
+        if store_guard.is_data_file(&path) {
             debug!("Skipping external data file {:?}", path);
+            continue;
+        }
+        if recent_writes.is_own_state(&path) {
+            debug!("Skipping self-written file {:?}", path);
             continue;
         }
 
         if path.exists() {
-            let mut store_guard = store.write().await;
             match store_guard.reload_file(&path) {
                 Ok(()) => metrics::record_hot_reload("rule", true),
                 Err(e) => {
@@ -232,7 +252,6 @@ async fn process_changes(
                 }
             }
         } else {
-            let mut store_guard = store.write().await;
             match store_guard.remove_by_path(&path) {
                 Ok(()) => metrics::record_hot_reload("rule_delete", true),
                 Err(e) => {
@@ -311,13 +330,26 @@ mod tests {
     }
 
     #[test]
-    fn test_recent_writes() {
-        let rw = RecentWrites::new();
-        let path = PathBuf::from("/tmp/test.json");
+    fn own_writes_are_recognised_by_content() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("rule.json");
+        let writes = RecentWrites::new();
 
-        assert!(!rw.contains(&path));
-        rw.record(path.clone());
-        assert!(rw.contains(&path));
+        std::fs::write(&path, "ours").unwrap();
+        assert!(!writes.is_own_state(&path));
+        writes.record_write(path.clone(), b"ours");
+        assert!(writes.is_own_state(&path));
+
+        // Somebody else's edit right after ours is not ours, and neither is putting
+        // our content back: what runs is their edit.
+        std::fs::write(&path, "theirs").unwrap();
+        assert!(!writes.is_own_state(&path));
+        std::fs::write(&path, "ours").unwrap();
+        assert!(!writes.is_own_state(&path));
+
+        writes.record_delete(path.clone());
+        std::fs::remove_file(&path).unwrap();
+        assert!(writes.is_own_state(&path));
     }
 
     async fn rules_dir_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Shared) {
@@ -369,5 +401,27 @@ mod tests {
             assert!(store.reload_errors().list().is_empty());
             let _ = std::fs::remove_file(&data);
         }
+    }
+
+    #[tokio::test]
+    async fn an_edit_right_after_our_own_write_is_loaded() {
+        let (dir, (store, tenants)) = rules_dir_with(&[]).await;
+        let path = dir.path().join("fees.json");
+        let writes = Arc::new(RecentWrites::new());
+        {
+            let mut store = store.write().await;
+            store.set_recent_writes(writes.clone());
+            store.put(serde_json::from_str(RULE).unwrap()).unwrap();
+        }
+
+        std::fs::write(
+            &path,
+            RULE.replace(r#""fees","#, r#""fees", "version": "2","#),
+        )
+        .unwrap();
+        process_changes(HashSet::from([path]), &store, &tenants, &writes).await;
+
+        let store = store.read().await;
+        assert_eq!(store.get("fees").unwrap().config.version, "2");
     }
 }

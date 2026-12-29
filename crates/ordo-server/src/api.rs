@@ -428,7 +428,10 @@ pub async fn delete_ruleset(
     Path(name): Path<String>,
 ) -> ApiResult<StatusCode> {
     let mut store = state.store.write().await;
-    if store.delete_for_tenant(&tenant.id, &name) {
+    let deleted = store
+        .delete_for_tenant(&tenant.id, &name)
+        .map_err(|e| ApiError::internal(format!("Failed to delete ruleset '{}': {}", name, e)))?;
+    if deleted {
         metrics::set_tenant_rules_count(&tenant.id, store.list_for_tenant(&tenant.id).len() as i64);
         // Drop the write guard BEFORE the audit/webhook awaits (C13).
         drop(store);
@@ -1702,6 +1705,9 @@ pub async fn delete_webhook(
 /// This is useful when files are deployed externally (e.g. via CI/CD or
 /// config management) and you want immediate reload without waiting for
 /// the file watcher debounce or polling interval.
+///
+/// Files that cannot be loaded do not stop the others. They make the status
+/// `partial` and are listed under `failed`; their rules keep the old content.
 pub async fn admin_reload(State(state): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
     let start = Instant::now();
 
@@ -1718,9 +1724,21 @@ pub async fn admin_reload(State(state): State<AppState>) -> ApiResult<Json<serde
         metrics::record_hot_reload("admin_full", false);
         ApiError::internal(format!("Reload failed: {}", e))
     })?;
+    let mut failed: Vec<serde_json::Value> = store
+        .reload_errors()
+        .list()
+        .iter()
+        .map(|e| e.to_json())
+        .collect();
 
     // Full sync for external data as well.
-    let (data_loaded, data_removed) = store.sync_data_from_dir().unwrap_or((0, 0));
+    let (data_loaded, data_removed) = store.sync_data_from_dir().unwrap_or_else(|e| {
+        tracing::warn!("External data reload failed during admin reload: {}", e);
+        failed.push(
+            serde_json::json!({ "kind": "data", "source": "data", "message": e.to_string() }),
+        );
+        (0, 0)
+    });
 
     drop(store);
 
@@ -1731,7 +1749,10 @@ pub async fn admin_reload(State(state): State<AppState>) -> ApiResult<Json<serde
         tracing::warn!("Tenant config reload failed during admin reload: {}", e);
     }
 
-    metrics::record_hot_reload("admin_full", true);
+    let tenant_errors = state.tenant_manager.reload_errors().list();
+    failed.extend(tenant_errors.iter().map(|e| e.to_json()));
+
+    metrics::record_hot_reload("admin_full", failed.is_empty());
     let duration_ms = start.elapsed().as_millis() as u64;
 
     tracing::info!(
@@ -1744,7 +1765,8 @@ pub async fn admin_reload(State(state): State<AppState>) -> ApiResult<Json<serde
     );
 
     Ok(Json(serde_json::json!({
-        "status": "reloaded",
+        "status": if failed.is_empty() { "reloaded" } else { "partial" },
+        "failed": failed,
         "rules_loaded": rules_loaded,
         "rules_removed": rules_removed,
         "data_loaded": data_loaded,

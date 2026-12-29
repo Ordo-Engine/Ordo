@@ -184,6 +184,50 @@ impl ExecTarget {
     }
 }
 
+/// Whether two rulesets mean the same, however they were written down: field
+/// order, omitted defaults and expression spelling do not count. The tenant is
+/// left out, the store sets it.
+#[cfg(any(feature = "nats-sync", test))]
+pub fn same_content(a: &RuleSet, b: &RuleSet) -> bool {
+    fn normalized(ruleset: &RuleSet) -> Option<serde_json::Value> {
+        let mut value = serde_json::to_value(ruleset).ok()?;
+        value
+            .get_mut("config")?
+            .as_object_mut()?
+            .remove("tenant_id");
+        Some(value)
+    }
+    normalized(a).is_some_and(|a| normalized(b) == Some(a))
+}
+
+/// Parse a ruleset received via NATS sync and make sure this engine can run it,
+/// with the same checks as a local write and a load from disk.
+#[cfg(any(feature = "nats-sync", test))]
+pub fn parse_synced_ruleset(ruleset_json: &str) -> io::Result<RuleSet> {
+    let invalid = |e: String| io::Error::new(io::ErrorKind::InvalidData, e);
+    let mut ruleset: RuleSet =
+        serde_json::from_str(ruleset_json).map_err(|e| invalid(e.to_string()))?;
+    ruleset
+        .validate()
+        .map_err(|errors| invalid(format!("Validation failed: {}", errors.join(", "))))?;
+    ruleset
+        .compile()
+        .map_err(|e| invalid(format!("Expression compilation failed: {e}")))?;
+    Ok(ruleset)
+}
+
+/// What a ruleset received via NATS sync changed in the store.
+#[cfg(any(feature = "nats-sync", test))]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SyncPut {
+    /// The store already had this content.
+    Unchanged,
+    Created,
+    Updated {
+        from_version: String,
+    },
+}
+
 /// Rule storage with optional file persistence and version management
 pub struct RuleStore {
     /// Stored rulesets (in-memory cache)
@@ -484,6 +528,25 @@ impl RuleStore {
             let source = self.make_key(tenant_id, &format!("{name}.{ext}"));
             self.reload_errors.clear(RULE, &source);
         }
+    }
+
+    /// Whether a restart would load this rule: its file is there and not broken.
+    #[cfg(any(feature = "nats-sync", test))]
+    fn is_on_disk(&self, tenant_id: &str, name: &str) -> bool {
+        let Some(dir) = self.tenant_rules_dir(tenant_id) else {
+            return true; // No persistence configured
+        };
+        let mut files = ["json", "yaml", "yml"]
+            .into_iter()
+            .map(|ext| format!("{name}.{ext}"));
+        let broken = self.reload_errors.list();
+        // The first one is the one that gets loaded.
+        files
+            .find(|file| dir.join(file).exists())
+            .is_some_and(|file| {
+                let source = self.make_key(tenant_id, &file);
+                !broken.iter().any(|e| e.kind == RULE && e.source == source)
+            })
     }
 
     /// Whether a path is external data (`data/<name>.json`) rather than a rule.
@@ -906,7 +969,7 @@ impl RuleStore {
 
         // Record self-write so file watcher doesn't trigger a redundant reload
         if let Some(ref rw) = self.recent_writes {
-            rw.record(path.clone());
+            rw.record_write(path.clone(), content.as_bytes());
         }
 
         self.clear_reload_errors(tenant_id, name);
@@ -931,7 +994,7 @@ impl RuleStore {
             if path.exists() {
                 fs::remove_file(&path)?;
                 if let Some(ref rw) = self.recent_writes {
-                    rw.record(path.clone());
+                    rw.record_delete(path.clone());
                 }
                 debug!("Deleted rule file {:?}", path);
             }
@@ -942,7 +1005,7 @@ impl RuleStore {
         if yml_path.exists() {
             fs::remove_file(&yml_path)?;
             if let Some(ref rw) = self.recent_writes {
-                rw.record(yml_path.clone());
+                rw.record_delete(yml_path.clone());
             }
             debug!("Deleted rule file {:?}", yml_path);
         }
@@ -1327,6 +1390,9 @@ impl RuleStore {
         // Persist to disk if enabled
         if let Err(e) = self.persist_ruleset(tenant_id, &name, &ruleset) {
             error!("Failed to persist rule '{}': {}", name, e);
+            if let (Some(ref wal), Some(seq)) = (&self.wal, wal_seq) {
+                wal.abort(seq, &WalOpKind::Put, tenant_id, &name);
+            }
             return Err(vec![format!("Persistence error: {}", e)]);
         }
 
@@ -1442,66 +1508,71 @@ impl RuleStore {
     /// Delete a ruleset
     ///
     /// If persistence is enabled, the ruleset file and all version files are deleted from disk.
-    pub fn delete(&mut self, name: &str) -> bool {
+    #[cfg(test)]
+    pub fn delete(&mut self, name: &str) -> io::Result<bool> {
         let tenant_id = self.default_tenant.clone();
         self.delete_for_tenant(&tenant_id, name)
     }
 
-    pub fn delete_for_tenant(&mut self, tenant_id: &str, name: &str) -> bool {
+    /// Returns whether the ruleset existed. On an error it is still there: its
+    /// file could not be removed, so a restart would have brought it back.
+    pub fn delete_for_tenant(&mut self, tenant_id: &str, name: &str) -> io::Result<bool> {
         let key = self.make_key(tenant_id, name);
-        let existed = self.rulesets.remove(&key).is_some();
+        if !self.rulesets.contains_key(&key) {
+            return Ok(false);
+        }
 
-        if existed {
-            // Record store operation metric
-            metrics::record_store_operation("delete");
-
-            // ── WAL: record delete intent before removing files ───────
-            let wal_seq: Option<u64> = if let Some(ref wal) = self.wal {
-                if self.rules_dir.is_some() {
-                    match wal.prepare(WalOpKind::Delete, tenant_id, name, None) {
-                        Ok(seq) => Some(seq),
-                        Err(e) => {
-                            warn!("WAL prepare for delete of '{}' failed: {}", name, e);
-                            None
-                        }
+        // ── WAL: record delete intent before removing files ───────
+        let wal_seq: Option<u64> = if let Some(ref wal) = self.wal {
+            if self.rules_dir.is_some() {
+                match wal.prepare(WalOpKind::Delete, tenant_id, name, None) {
+                    Ok(seq) => Some(seq),
+                    Err(e) => {
+                        warn!("WAL prepare for delete of '{}' failed: {}", name, e);
+                        None
                     }
-                } else {
-                    None
                 }
             } else {
                 None
-            };
-
-            // Delete current file
-            if let Err(e) = self.delete_file(tenant_id, name) {
-                error!("Failed to delete rule file for '{}': {}", name, e);
             }
+        } else {
+            None
+        };
 
-            // Delete all version files
-            if let Err(e) = self.delete_all_versions(tenant_id, name) {
-                error!("Failed to delete version files for '{}': {}", name, e);
-            }
-
-            // ── WAL: commit after successful file deletion ────────────
+        if let Err(e) = self.delete_file(tenant_id, name) {
+            error!("Failed to delete rule file for '{}': {}", name, e);
             if let (Some(ref wal), Some(seq)) = (&self.wal, wal_seq) {
-                if let Err(e) = wal.commit(seq, &WalOpKind::Delete, tenant_id, name) {
-                    warn!(
-                        "WAL commit for delete of '{}' failed (non-fatal): {}",
-                        name, e
-                    );
-                }
+                wal.abort(seq, &WalOpKind::Delete, tenant_id, name);
             }
+            return Err(e);
+        }
+        self.rulesets.remove(&key);
+        metrics::record_store_operation("delete");
 
-            // Publish sync event (non-blocking, best-effort)
-            if let Some(tx) = &self.sync_tx {
-                let _ = tx.send(SyncEvent::RuleDeleted {
-                    tenant_id: tenant_id.to_string(),
-                    name: name.to_string(),
-                });
+        // Delete all version files
+        if let Err(e) = self.delete_all_versions(tenant_id, name) {
+            error!("Failed to delete version files for '{}': {}", name, e);
+        }
+
+        // ── WAL: commit after successful file deletion ────────────
+        if let (Some(ref wal), Some(seq)) = (&self.wal, wal_seq) {
+            if let Err(e) = wal.commit(seq, &WalOpKind::Delete, tenant_id, name) {
+                warn!(
+                    "WAL commit for delete of '{}' failed (non-fatal): {}",
+                    name, e
+                );
             }
         }
 
-        existed
+        // Publish sync event (non-blocking, best-effort)
+        if let Some(tx) = &self.sync_tx {
+            let _ = tx.send(SyncEvent::RuleDeleted {
+                tenant_id: tenant_id.to_string(),
+                name: name.to_string(),
+            });
+        }
+
+        Ok(true)
     }
 
     /// List all ruleset names
@@ -1549,25 +1620,32 @@ impl RuleStore {
         self.sync_tx = Some(tx);
     }
 
-    /// Apply a rule put received via NATS sync.
+    /// Apply a ruleset received via NATS sync, from [`parse_synced_ruleset`].
     ///
-    /// Deserializes the ruleset JSON, compiles expressions, and inserts into
-    /// the in-memory store. Persists to disk when persistence is enabled, but
-    /// does **not** publish further sync events.
-    pub fn apply_sync_put(&mut self, tenant_id: &str, ruleset_json: &str) -> io::Result<()> {
-        let mut ruleset: RuleSet = serde_json::from_str(ruleset_json)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-
-        ruleset
-            .compile()
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-
+    /// Does nothing when the store already has the same content, in memory and on
+    /// disk; the version alone says nothing about that. Otherwise replaces the
+    /// ruleset, on disk first when persistence is enabled. Does **not** publish
+    /// further sync events.
+    #[cfg(any(feature = "nats-sync", test))]
+    pub fn apply_sync_put(&mut self, tenant_id: &str, mut ruleset: RuleSet) -> io::Result<SyncPut> {
         ruleset.config.tenant_id = Some(tenant_id.to_string());
 
         let name = ruleset.config.name.clone();
 
         // Reject names/tenants that would escape the rules directory.
         validate_tenant_and_name(tenant_id, &name)?;
+
+        let outcome = match self.get_for_tenant(tenant_id, &name) {
+            Some(existing)
+                if same_content(&existing, &ruleset) && self.is_on_disk(tenant_id, &name) =>
+            {
+                return Ok(SyncPut::Unchanged)
+            }
+            Some(existing) => SyncPut::Updated {
+                from_version: existing.config.version.clone(),
+            },
+            None => SyncPut::Created,
+        };
 
         // ── WAL: record intent before any disk mutation ──────────────
         // Mirrors the local `put_for_tenant` path so rules arriving via the
@@ -1599,6 +1677,9 @@ impl RuleStore {
             }
         }
         if let Err(e) = self.persist_ruleset(tenant_id, &name, &ruleset) {
+            if let (Some(ref wal), Some(seq)) = (&self.wal, wal_seq) {
+                wal.abort(seq, &WalOpKind::Put, tenant_id, &name);
+            }
             return Err(io::Error::other(format!(
                 "Failed to persist synced ruleset '{}': {}",
                 name, e
@@ -1624,38 +1705,36 @@ impl RuleStore {
         metrics::set_rules_count(self.rulesets.len() as i64);
         metrics::set_tenant_rules_count(tenant_id, self.list_for_tenant(tenant_id).len() as i64);
 
-        Ok(())
+        Ok(outcome)
     }
 
     /// Apply a rule delete received via NATS sync without publishing another event.
+    ///
+    /// On an error the ruleset is still there: its file could not be removed, so a
+    /// restart would have brought it back.
+    #[cfg(any(feature = "nats-sync", test))]
     pub fn apply_sync_delete(&mut self, tenant_id: &str, name: &str) -> io::Result<bool> {
         let key = self.make_key(tenant_id, name);
-        let existed = self.rulesets.remove(&key).is_some();
+        if !self.rulesets.contains_key(&key) {
+            return Ok(false);
+        }
+        self.delete_file(tenant_id, name)?;
+        self.rulesets.remove(&key);
 
-        if existed {
-            if let Err(e) = self.delete_file(tenant_id, name) {
-                warn!(
-                    "Failed to delete synced rule file for '{}' (tenant '{}'): {}",
-                    name, tenant_id, e
-                );
-            }
-            if let Err(e) = self.delete_all_versions(tenant_id, name) {
-                warn!(
-                    "Failed to delete synced version files for '{}' (tenant '{}'): {}",
-                    name, tenant_id, e
-                );
-            }
-            metrics::set_rules_count(self.rulesets.len() as i64);
-            metrics::set_tenant_rules_count(
-                tenant_id,
-                self.list_for_tenant(tenant_id).len() as i64,
+        if let Err(e) = self.delete_all_versions(tenant_id, name) {
+            warn!(
+                "Failed to delete synced version files for '{}' (tenant '{}'): {}",
+                name, tenant_id, e
             );
         }
+        metrics::set_rules_count(self.rulesets.len() as i64);
+        metrics::set_tenant_rules_count(tenant_id, self.list_for_tenant(tenant_id).len() as i64);
 
-        Ok(existed)
+        Ok(true)
     }
 
     /// Delete every ruleset for a tenant without republishing sync events.
+    #[cfg(any(feature = "nats-sync", test))]
     pub fn apply_sync_delete_tenant(&mut self, tenant_id: &str) -> io::Result<usize> {
         let names: Vec<String> = self
             .list_for_tenant(tenant_id)
@@ -2068,8 +2147,7 @@ mod tests {
         store.set_wal(wal.clone());
 
         let ruleset = create_test_ruleset("synced-rule");
-        let json = serde_json::to_string(&ruleset).unwrap();
-        store.apply_sync_put("default", &json).unwrap();
+        store.apply_sync_put("default", ruleset).unwrap();
 
         let entries = wal.read_all_entries().unwrap();
         // Expect both a prepared and a committed entry for the sync put.
@@ -2088,8 +2166,7 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let mut store = RuleStore::new_with_persistence(temp_dir.path().to_path_buf());
         let ruleset = create_test_ruleset("../escape");
-        let json = serde_json::to_string(&ruleset).unwrap();
-        assert!(store.apply_sync_put("default", &json).is_err());
+        assert!(store.apply_sync_put("default", ruleset).is_err());
     }
 
     /// `name` calls `callee` (if any) and returns `code` with the callee's code.
@@ -2209,7 +2286,7 @@ mod tests {
         assert!(store.exists("test-rule"));
         assert_eq!(store.len(), 1);
 
-        store.delete("test-rule");
+        store.delete("test-rule").unwrap();
         assert!(!store.exists("test-rule"));
     }
 
@@ -2236,7 +2313,7 @@ mod tests {
         assert!(store2.exists("payment-check"));
 
         // Delete and verify file is removed
-        store2.delete("payment-check");
+        store2.delete("payment-check").unwrap();
         assert!(!file_path.exists());
     }
 
@@ -2520,7 +2597,7 @@ steps:
         assert!(rules_dir.join("delete-versions.v2.json").exists());
 
         // Delete the rule
-        store.delete("delete-versions");
+        store.delete("delete-versions").unwrap();
 
         // All files should be gone
         assert!(!rules_dir.join("delete-versions.json").exists());
@@ -2671,7 +2748,7 @@ steps:
 
         store.put(create_test_ruleset("put")).unwrap();
         assert_eq!(broken_sources(&store), ["deleted.json"]);
-        assert!(store.delete("deleted"));
+        assert!(store.delete("deleted").unwrap());
         assert!(broken_sources(&store).is_empty());
     }
 
@@ -2847,5 +2924,175 @@ steps:
                 .unwrap();
         }
         assert_eq!(store.len(), 50);
+    }
+
+    fn synced(value: serde_json::Value) -> RuleSet {
+        parse_synced_ruleset(&value.to_string()).unwrap()
+    }
+
+    fn ruleset_with_sub_rule() -> serde_json::Value {
+        serde_json::json!({
+            "config": { "name": "refund", "version": "1.0.0", "entry_step": "check" },
+            "steps": {
+                "check": { "id": "check", "name": "Check", "type": "decision",
+                    "branches": [{ "condition": "amount > 100 && vip == true", "next_step": "limits" }],
+                    "default_next": "done" },
+                "limits": { "id": "limits", "name": "Limits", "type": "sub_rule",
+                    "ref_name": "limits", "next_step": "done" },
+                "done": { "id": "done", "name": "Done", "type": "terminal",
+                    "result": { "code": "OK" } }
+            },
+            "sub_rules": {
+                "limits": { "entry_step": "end", "steps": {
+                    "end": { "id": "end", "name": "End", "type": "terminal",
+                        "result": { "code": "IN" } } } },
+                "unused": { "entry_step": "end", "steps": {
+                    "end": { "id": "end", "name": "End", "type": "terminal",
+                        "result": { "code": "OUT" } } } }
+            }
+        })
+    }
+
+    #[test]
+    fn the_same_content_written_differently_is_the_same() {
+        let plain = synced(ruleset_with_sub_rule());
+
+        // Fields and steps in another order, defaults spelled out, expressions with
+        // other spacing, and somebody else's tenant.
+        let spelled_out = parse_synced_ruleset(
+            r#"{
+              "sub_rules": {
+                "unused": { "steps": { "end": { "type": "terminal", "name": "End", "id": "end",
+                  "result": { "message": "", "code": "OUT", "output": [], "data": null } } },
+                  "entry_step": "end" },
+                "limits": { "steps": { "end": { "type": "terminal", "name": "End", "id": "end",
+                  "result": { "code": "IN" } } }, "entry_step": "end" }
+              },
+              "steps": {
+                "done": { "result": { "code": "OK", "data": null }, "type": "terminal",
+                  "name": "Done", "id": "done" },
+                "limits": { "next_step": "done", "ref_name": "limits", "type": "sub_rule",
+                  "bindings": [], "outputs": [], "name": "Limits", "id": "limits" },
+                "check": { "default_next": "done", "type": "decision", "name": "Check", "id": "check",
+                  "branches": [{ "next_step": "limits", "actions": [],
+                    "condition": "(amount>100)  &&  (vip==true)" }] }
+              },
+              "config": { "entry_step": "check", "version": "1.0.0", "name": "refund",
+                "tenant_id": "other", "description": "", "field_missing": "lenient",
+                "max_depth": 100, "timeout_ms": 5000, "enable_trace": false, "metadata": {},
+                "input_schema": [] }
+            }"#,
+        )
+        .unwrap();
+        assert!(same_content(&plain, &spelled_out));
+
+        // As it comes back from disk.
+        let stored = synced(serde_json::to_value(&plain).unwrap());
+        assert!(same_content(&plain, &stored));
+    }
+
+    #[test]
+    fn every_real_difference_counts() {
+        let plain = synced(ruleset_with_sub_rule());
+        for (path, value) in [
+            ("/config/version", serde_json::json!("1.0.1")),
+            ("/config/entry_step", serde_json::json!("done")),
+            ("/steps/check/name", serde_json::json!("Check amount")),
+            (
+                "/steps/check/branches/0/condition",
+                serde_json::json!("amount > 101 && vip == true"),
+            ),
+            (
+                "/steps/check/branches/0/condition",
+                serde_json::json!("amount >= 100 && vip == true"),
+            ),
+            ("/steps/check/default_next", serde_json::json!("limits")),
+            ("/steps/limits/ref_name", serde_json::json!("unused")),
+            ("/steps/done/result/code", serde_json::json!("NO")),
+            (
+                "/sub_rules/limits/steps/end/result/code",
+                serde_json::json!("OUT"),
+            ),
+        ] {
+            let mut changed = ruleset_with_sub_rule();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(!same_content(&plain, &synced(changed)), "{path}");
+        }
+        for (path, key, value) in [
+            ("/config", "timeout_ms", serde_json::json!(1)),
+            ("/config", "field_missing", serde_json::json!("strict")),
+            ("/config", "metadata", serde_json::json!({ "owner": "ops" })),
+            ("/config", "description", serde_json::json!("Refunds")),
+            (
+                "/steps/done/result",
+                "output",
+                serde_json::json!([["limit", "100"]]),
+            ),
+            (
+                "/steps/check/branches/0",
+                "actions",
+                serde_json::json!([{ "action": "log", "message": "hi" }]),
+            ),
+        ] {
+            let mut changed = ruleset_with_sub_rule();
+            changed.pointer_mut(path).unwrap()[key] = value;
+            assert!(!same_content(&plain, &synced(changed)), "{path}/{key}");
+        }
+    }
+
+    #[test]
+    fn a_failed_write_is_not_carried_out_on_restart() {
+        let dir = TempDir::new().unwrap();
+        let wal = Arc::new(WalManager::open(dir.path().join("wal"), 1 << 20, 3).unwrap());
+        let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        store.set_wal(wal.clone());
+        // Something in the way of the rule file.
+        fs::create_dir(dir.path().join("blocked.json")).unwrap();
+
+        assert!(store.put(create_test_ruleset("blocked")).is_err());
+        assert!(store
+            .apply_sync_put("default", create_test_ruleset("blocked"))
+            .is_err());
+
+        assert!(crate::wal::scan_pending(&wal).unwrap().puts.is_empty());
+    }
+
+    #[test]
+    fn a_ruleset_whose_file_stays_is_not_deleted() {
+        let dir = TempDir::new().unwrap();
+        let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        store.put(create_test_ruleset("stuck")).unwrap();
+        // `remove_file` fails on a directory.
+        let path = dir.path().join("stuck.json");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        assert!(store.delete("stuck").is_err());
+        assert!(store.apply_sync_delete("default", "stuck").is_err());
+        assert!(store.get("stuck").is_some());
+    }
+
+    #[test]
+    fn a_synced_ruleset_replaces_a_broken_or_missing_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("fees.json");
+        let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        let fees = || create_test_ruleset("fees");
+        store.apply_sync_put("default", fees()).unwrap();
+
+        // The rule still runs, but a restart would lose it.
+        fs::write(&path, "{").unwrap();
+        store.load_from_dir().unwrap();
+        assert_eq!(broken_sources(&store), ["fees.json"]);
+        store.apply_sync_put("default", fees()).unwrap();
+        assert!(broken_sources(&store).is_empty());
+
+        fs::remove_file(&path).unwrap();
+        store.apply_sync_put("default", fees()).unwrap();
+        let mut restarted = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        assert_eq!(restarted.load_from_dir().unwrap(), 1);
+
+        let unchanged = store.apply_sync_put("default", fees()).unwrap();
+        assert_eq!(unchanged, SyncPut::Unchanged);
     }
 }

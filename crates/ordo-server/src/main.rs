@@ -650,22 +650,35 @@ async fn main() -> anyhow::Result<()> {
 
                     // All NATS-enabled instances subscribe so platform-published
                     // events reach standalone, writer, and reader nodes uniformly.
-                    match sync::nats_sync::create_consumer(
-                        &jetstream,
-                        &instance_id,
-                        &config.nats_subject_prefix,
-                    )
-                    .await
-                    {
-                        Ok(consumer) => {
+                    let subscription = async {
+                        let consumer = sync::nats_sync::create_consumer(
+                            &jetstream,
+                            &instance_id,
+                            &config.nats_subject_prefix,
+                        )
+                        .await?;
+                        let stream = sync::nats_sync::stream_state(&jetstream).await?;
+                        Ok::<_, async_nats::Error>((consumer, stream))
+                    };
+                    match subscription.await {
+                        Ok((consumer, stream)) => {
+                            let positions = sync::positions::SyncPositions::open(
+                                store.read().await.rules_dir(),
+                                &stream,
+                            );
+                            let applier = sync::apply::SyncApplier::new(
+                                server_id.clone(),
+                                store.clone(),
+                                tenant_manager.clone(),
+                                audit_logger.clone(),
+                                positions,
+                            );
                             let subscriber = sync::nats_sync::NatsSubscriber::new(
                                 consumer,
                                 jetstream.clone(),
                                 config.nats_subject_prefix.clone(),
                                 instance_id.clone(),
-                                server_id.clone(),
-                                store.clone(),
-                                tenant_manager.clone(),
+                                applier,
                             );
                             nats_subscriber_handle = Some(subscriber.start(shutdown_rx.clone()));
                             info!("NATS subscriber started");

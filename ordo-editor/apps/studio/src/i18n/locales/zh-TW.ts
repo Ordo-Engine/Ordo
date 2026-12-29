@@ -216,6 +216,7 @@ export default {
     restoreBody: '用 {version} 的內容覆蓋 {name} 的草稿。線上規則不受影響。',
     restoreDraft: '用 {version} 覆蓋草稿',
     pickTwo: '選兩個版本來對比',
+    diffWithoutConcepts: '規則步驟沒有差別。缺少概念紀錄，無法比較概念。',
     diffNone: '規則內容沒有差別',
     diffModified: '修改 {n}',
     diffAdded: '新增 {n}',

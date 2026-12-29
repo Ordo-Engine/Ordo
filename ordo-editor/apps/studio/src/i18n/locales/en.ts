@@ -225,6 +225,7 @@ export default {
       'Replace the draft of {name} with the content of {version}. The live rule is not affected.',
     restoreDraft: 'Replace draft with {version}',
     pickTwo: 'Pick two versions to compare',
+    diffWithoutConcepts: 'The steps match. Concept records are unavailable for comparison.',
     diffNone: 'The rule content is the same',
     diffModified: '{n} changed',
     diffAdded: '{n} added',

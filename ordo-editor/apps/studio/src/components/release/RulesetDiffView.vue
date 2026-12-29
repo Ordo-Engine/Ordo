@@ -72,7 +72,7 @@ const count = (kind: string) => all.value.filter((section) => section.kind === k
 <template>
   <div class="diff">
     <p v-if="!all.length && !diff.unknownSubRules.length" class="diff__empty">
-      {{ t('workbench.diffNone') }}
+      {{ t(concepts ? 'workbench.diffNone' : 'workbench.diffWithoutConcepts') }}
     </p>
     <p v-else class="diff__count">
       <span>{{ t('workbench.diffModified', { n: count('modified') }) }}</span>

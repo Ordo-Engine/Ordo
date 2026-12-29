@@ -336,7 +336,7 @@ fn code_for_message(status: StatusCode, message: &str) -> ErrorDescriptor {
 
         (
             StatusCode::FORBIDDEN,
-            "Self-registration is disabled. Contact your organization admin for an invitation.",
+            "Self-registration is disabled. Ask an organization admin for an invitation link.",
         ) => "auth.registration_disabled",
 
         (StatusCode::FORBIDDEN, "Not a member of this organization") => {
@@ -374,6 +374,17 @@ fn code_for_message(status: StatusCode, message: &str) -> ErrorDescriptor {
         (StatusCode::NOT_FOUND, "GitHub repository not found") => "github.repository_not_found",
         (StatusCode::NOT_FOUND, "No user with that email address") => "member.user_email_not_found",
         (StatusCode::NOT_FOUND, "Member not found") => "member.not_found",
+        (StatusCode::NOT_FOUND, "Invitation link is not valid") => "invitation.unknown",
+        (StatusCode::NOT_FOUND, "Invitation is no longer pending") => "invitation.not_pending",
+        (StatusCode::CONFLICT, "Invitation has already been used") => "invitation.used",
+        (StatusCode::CONFLICT, "Invitation was withdrawn") => "invitation.revoked",
+        (StatusCode::CONFLICT, "Invitation has expired") => "invitation.expired",
+        (StatusCode::CONFLICT, "Email already has a pending invitation") => {
+            "invitation.already_pending"
+        }
+        (StatusCode::FORBIDDEN, "Invitation was sent to another email address") => {
+            "invitation.other_email"
+        }
         (StatusCode::NOT_FOUND, "Server not found") => "server.not_found",
         (StatusCode::NOT_FOUND, "Release policy not found") => "release.policy_not_found",
         (StatusCode::NOT_FOUND, "Release request not found") => "release.request_not_found",

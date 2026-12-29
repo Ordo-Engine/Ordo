@@ -9,6 +9,8 @@ import type { RuleSet } from '@ordo-engine/editor-core';
 export interface SystemConfig {
   allow_registration: boolean;
   allow_org_creation: boolean;
+  /** Absent on servers that don't know invitation links yet. */
+  member_invitations?: boolean;
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -66,6 +68,29 @@ export interface Member {
   display_name: string;
   role: Role;
   invited_at: string;
+}
+
+/** Not accepted yet. */
+export interface Invitation {
+  id: string;
+  email: string;
+  role: Role;
+  created_at: string;
+  expires_at: string;
+  /** False once it expired, or once its inviter may no longer give this role. */
+  usable: boolean;
+}
+
+export interface InvitationLink {
+  invitation: Invitation;
+  /** Shown once, as part of the link. */
+  token: string;
+}
+
+export interface InvitationPreview {
+  org_name: string;
+  email: string;
+  has_account: boolean;
 }
 
 // ── Project ───────────────────────────────────────────────────────────────────

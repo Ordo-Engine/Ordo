@@ -58,6 +58,8 @@ pub async fn system_config(State(state): State<AppState>) -> axum::Json<serde_js
     axum::Json(serde_json::json!({
         "allow_registration": registration_open(&state).await,
         "allow_org_creation": root_org_creation_open(&state).await,
+        // Tells Studio, which may be newer than this server, that invitation links work.
+        "member_invitations": true,
     }))
 }
 
@@ -80,7 +82,7 @@ pub async fn register(
 ) -> ApiResult<Json<AuthResponse>> {
     if !registration_open(&state).await {
         return Err(PlatformError::forbidden(
-            "Self-registration is disabled. Contact your organization admin for an invitation.",
+            "Self-registration is disabled. Ask an organization admin for an invitation link.",
         ));
     }
 
@@ -88,14 +90,7 @@ pub async fn register(
     if req.email.trim().is_empty() || !req.email.contains('@') {
         return Err(PlatformError::bad_request("Invalid email address"));
     }
-    if req.password.len() < 8 {
-        return Err(PlatformError::bad_request(
-            "Password must be at least 8 characters",
-        ));
-    }
-    if req.display_name.trim().is_empty() {
-        return Err(PlatformError::bad_request("Display name is required"));
-    }
+    check_new_account(&req.password, &req.display_name)?;
 
     // Check email not taken
     if state
@@ -108,21 +103,7 @@ pub async fn register(
         return Err(PlatformError::conflict("Email already registered"));
     }
 
-    // Hash password
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default()
-        .hash_password(req.password.as_bytes(), &salt)
-        .map_err(|e| PlatformError::internal(format!("Failed to hash password: {}", e)))?
-        .to_string();
-
-    let user = User {
-        id: Uuid::new_v4().to_string(),
-        email: req.email.to_lowercase(),
-        password_hash: hash,
-        display_name: req.display_name.trim().to_string(),
-        created_at: Utc::now(),
-        last_login: None,
-    };
+    let user = new_user(&req.email, &req.password, &req.display_name)?;
 
     state
         .store
@@ -139,6 +120,34 @@ pub async fn register(
         token,
         user: UserInfo::from(&user),
     }))
+}
+
+pub(crate) fn check_new_account(password: &str, display_name: &str) -> ApiResult<()> {
+    if password.len() < 8 {
+        return Err(PlatformError::bad_request(
+            "Password must be at least 8 characters",
+        ));
+    }
+    if display_name.trim().is_empty() {
+        return Err(PlatformError::bad_request("Display name is required"));
+    }
+    Ok(())
+}
+
+pub(crate) fn new_user(email: &str, password: &str, display_name: &str) -> ApiResult<User> {
+    let salt = SaltString::generate(&mut OsRng);
+    let password_hash = Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|e| PlatformError::internal(format!("Failed to hash password: {}", e)))?
+        .to_string();
+    Ok(User {
+        id: Uuid::new_v4().to_string(),
+        email: email.to_lowercase(),
+        password_hash,
+        display_name: display_name.trim().to_string(),
+        created_at: Utc::now(),
+        last_login: None,
+    })
 }
 
 pub async fn login(

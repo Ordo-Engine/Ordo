@@ -504,6 +504,63 @@ fn translate_known_error(status: StatusCode, message: &str, locale: Locale) -> O
             "不存在该邮箱对应的用户",
             "不存在該電子郵件對應的使用者",
         ),
+        (
+            StatusCode::FORBIDDEN,
+            "Self-registration is disabled. Ask an organization admin for an invitation link.",
+        ) => tr(
+            locale,
+            "Self-registration is disabled. Ask an organization admin for an invitation link.",
+            "注册已关闭，请向组织管理员索取邀请链接",
+            "註冊已關閉，請向組織管理員索取邀請連結",
+        ),
+        (StatusCode::FORBIDDEN, "Cannot assign a role higher than your own") => tr(
+            locale,
+            "Cannot assign a role higher than your own",
+            "不能授予比自己更高的角色",
+            "不能授予比自己更高的角色",
+        ),
+        (StatusCode::NOT_FOUND, "Invitation link is not valid") => tr(
+            locale,
+            "Invitation link is not valid",
+            "邀请链接无效",
+            "邀請連結無效",
+        ),
+        (StatusCode::NOT_FOUND, "Invitation is no longer pending") => tr(
+            locale,
+            "Invitation is no longer pending",
+            "这个邀请已经处理过",
+            "這個邀請已經處理過",
+        ),
+        (StatusCode::CONFLICT, "Invitation has already been used") => tr(
+            locale,
+            "Invitation has already been used",
+            "邀请链接已经用过",
+            "邀請連結已經用過",
+        ),
+        (StatusCode::CONFLICT, "Invitation was withdrawn") => tr(
+            locale,
+            "Invitation was withdrawn",
+            "邀请已被撤回",
+            "邀請已被撤回",
+        ),
+        (StatusCode::CONFLICT, "Invitation has expired") => tr(
+            locale,
+            "Invitation has expired",
+            "邀请链接已过期",
+            "邀請連結已過期",
+        ),
+        (StatusCode::CONFLICT, "Email already has a pending invitation") => tr(
+            locale,
+            "Email already has a pending invitation",
+            "这个邮箱已有待接受的邀请，可以重新生成链接",
+            "這個電子郵件已有待接受的邀請，可以重新產生連結",
+        ),
+        (StatusCode::FORBIDDEN, "Invitation was sent to another email address") => tr(
+            locale,
+            "Invitation was sent to another email address",
+            "这个邀请是发给另一个邮箱的",
+            "這個邀請是發給另一個電子郵件的",
+        ),
         (StatusCode::NOT_FOUND, "Member not found") => {
             tr(locale, "Member not found", "成员不存在", "成員不存在")
         }

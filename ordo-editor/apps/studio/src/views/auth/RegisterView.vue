@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useSystemStore } from '@/stores/system';
 import AuthLayout from './AuthLayout.vue';
 import { useEnterStudio } from './enter-studio';
+import { checkNewAccount } from './new-account';
 
 type Field = 'name' | 'email' | 'password' | 'confirm';
 
@@ -55,18 +56,12 @@ watch(
 );
 
 function check() {
-  errors.name = form.name.trim() ? '' : 'auth.nameRequired';
+  Object.assign(errors, checkNewAccount(form));
   errors.email = !form.email.trim()
     ? 'auth.emailRequired'
     : /^\S+@\S+$/.test(form.email.trim())
       ? ''
       : 'auth.emailInvalid';
-  errors.password = !form.password
-    ? 'auth.passwordRequired'
-    : form.password.length < 8
-      ? 'auth.passwordTooShort'
-      : '';
-  errors.confirm = form.confirm === form.password ? '' : 'auth.passwordMismatch';
   return FIELDS.find((field) => errors[field.name])?.name;
 }
 
@@ -127,7 +122,13 @@ async function submit() {
         {{ t('auth.registerBtn') }}
       </t-button>
     </form>
-    <p v-else-if="closed" class="auth-text">{{ t('auth.registrationDisabledDesc') }}</p>
+    <p v-else-if="closed" class="auth-text">
+      {{
+        t(
+          system.memberInvitations ? 'auth.registrationInviteDesc' : 'auth.registrationDisabledDesc'
+        )
+      }}
+    </p>
     <p v-else-if="!system.failed" class="auth-text auth-pending" role="status">
       {{ t('auth.checkingRegistration') }}
     </p>

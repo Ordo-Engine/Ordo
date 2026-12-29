@@ -10,6 +10,8 @@ mod deployments;
 mod environments;
 #[path = "models/governance.rs"]
 mod governance;
+#[path = "models/invitations.rs"]
+mod invitations;
 #[path = "models/notifications.rs"]
 mod notifications;
 #[path = "models/rbac.rs"]
@@ -26,6 +28,7 @@ pub use catalog::*;
 pub use deployments::*;
 pub use environments::*;
 pub use governance::*;
+pub use invitations::*;
 pub use notifications::*;
 pub use rbac::*;
 pub use release::*;

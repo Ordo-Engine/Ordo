@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/stores/auth';
 import { useOrgStore } from '@/stores/org';
+import { useSystemStore } from '@/stores/system';
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next';
 import type { Role } from '@/api/types';
+import InvitationLinkDialog from './InvitationLinkDialog.vue';
+import PendingInvitations from './PendingInvitations.vue';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const orgStore = useOrgStore();
+const system = useSystemStore();
 const { t, locale } = useI18n();
 
 const orgId = computed(() => route.params.orgId as string);
@@ -19,6 +23,7 @@ const showInvite = ref(false);
 const inviting = ref(false);
 const inviteEmail = ref('');
 const inviteRole = ref<Role>('editor');
+const link = ref<{ token: string; renewed: boolean } | null>(null);
 
 const isAdmin = computed(() => {
   if (!auth.user) return false;
@@ -65,6 +70,22 @@ onMounted(async () => {
   }
 });
 
+onMounted(() => void system.fetchConfig());
+watch(
+  // Read again when the server turns out to know invitations.
+  () => isAdmin.value && system.memberInvitations && orgId.value,
+  async (id) => {
+    orgStore.invitations = [];
+    if (!id) return;
+    try {
+      await orgStore.fetchInvitations(id);
+    } catch (e: any) {
+      MessagePlugin.error(e.message);
+    }
+  },
+  { immediate: true }
+);
+
 async function handleInvite() {
   if (!inviteEmail.value.trim()) {
     MessagePlugin.warning(t('member.emailRequired'));
@@ -72,11 +93,16 @@ async function handleInvite() {
   }
   inviting.value = true;
   try {
-    await orgStore.inviteMember(orgId.value, inviteEmail.value.trim(), inviteRole.value);
+    const token = await orgStore.inviteMember(
+      orgId.value,
+      inviteEmail.value.trim(),
+      inviteRole.value
+    );
     showInvite.value = false;
     inviteEmail.value = '';
     inviteRole.value = 'editor';
-    MessagePlugin.success(t('member.inviteSuccess'));
+    if (token) link.value = { token, renewed: false };
+    else MessagePlugin.success(t('member.inviteSuccess'));
   } catch (e: any) {
     MessagePlugin.error(e.message);
   } finally {
@@ -202,11 +228,19 @@ function formatDate(iso: string) {
       </template>
     </t-table>
 
+    <PendingInvitations
+      v-if="orgStore.invitations.length"
+      :org-id="orgId"
+      @renewed="link = { token: $event, renewed: true }"
+    />
+    <InvitationLinkDialog v-if="link" v-bind="link" @close="link = null" />
+
     <!-- Invite dialog -->
     <t-dialog
       v-model:visible="showInvite"
       :header="t('member.inviteDialog')"
       :confirm-btn="{ content: t('member.invite'), loading: inviting }"
+      :cancel-btn="t('common.cancel')"
       @confirm="handleInvite"
       @close="showInvite = false"
       width="440px"

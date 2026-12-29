@@ -20,6 +20,13 @@ const router = createRouter({
       component: () => import('@/views/auth/RegisterView.vue'),
       meta: { public: true },
     },
+    {
+      // The token comes behind the #, which browsers never send anywhere.
+      path: '/invite',
+      name: 'invite',
+      component: () => import('@/views/auth/InviteView.vue'),
+      meta: { public: true },
+    },
 
     // ── App shell (requires login) ────────────────────────────────────────────
     {

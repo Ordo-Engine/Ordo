@@ -3,7 +3,7 @@
 
 use crate::{
     error::{ApiResult, PlatformError},
-    member::MemberResponse,
+    member::{check_assignable, MemberResponse},
     models::{Claims, Member, Role},
     org::load_org_and_check_role,
     AppState,
@@ -75,18 +75,7 @@ pub async fn add_sub_org_member(
     let parent_org = load_org_and_check_role(&state, &parent_id, &claims.sub, Role::Admin).await?;
     let sub_org = load_sub_org(&state, &parent_id, &sub_id).await?;
 
-    // Caller cannot grant a role higher than their own
-    let caller_role = parent_org
-        .members
-        .iter()
-        .find(|m| m.user_id == claims.sub)
-        .map(|m| m.role)
-        .unwrap_or(Role::Viewer);
-    if req.role > caller_role {
-        return Err(PlatformError::forbidden(
-            "Cannot assign a role higher than your own",
-        ));
-    }
+    check_assignable(&parent_org, &claims.sub, req.role)?;
 
     // Target must be a member of the parent org
     let parent_member = parent_org

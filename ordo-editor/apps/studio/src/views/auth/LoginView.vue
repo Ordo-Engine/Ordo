@@ -98,7 +98,9 @@ async function submit() {
           t('auth.createAccount')
         }}</router-link>
       </template>
-      <template v-else-if="system.config">{{ t('auth.registrationClosedLine') }}</template>
+      <template v-else-if="system.config">{{
+        t(system.memberInvitations ? 'auth.registrationInviteLine' : 'auth.registrationClosedLine')
+      }}</template>
       <span v-else class="auth-pending" role="status">{{ t('auth.checkingRegistration') }}</span>
     </template>
   </AuthLayout>

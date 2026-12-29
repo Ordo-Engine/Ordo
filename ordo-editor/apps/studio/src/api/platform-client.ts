@@ -19,6 +19,9 @@ import type {
   GitHubConnectUrlResponse,
   GitHubStatus,
   InstallMarketplacePayload,
+  Invitation,
+  InvitationLink,
+  InvitationPreview,
   MarketplaceDetail,
   MarketplaceSearchResponse,
   Member,
@@ -373,6 +376,57 @@ export const memberApi = {
 
   remove(token: string, orgId: string, userId: string): Promise<void> {
     return request(`/orgs/${orgId}/members/${userId}`, { method: 'DELETE', token });
+  },
+};
+
+// ── Invitation links ─────────────────────────────────────────────────────────
+
+export const invitationApi = {
+  list(token: string, orgId: string): Promise<Invitation[]> {
+    return request(`/orgs/${orgId}/invitations`, { token });
+  },
+
+  create(token: string, orgId: string, email: string, role: Role): Promise<InvitationLink> {
+    return request(`/orgs/${orgId}/invitations`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ email, role }),
+    });
+  },
+
+  /** The link given out before stops working. */
+  renew(token: string, orgId: string, id: string): Promise<InvitationLink> {
+    return request(`/orgs/${orgId}/invitations/${id}/renew`, { method: 'POST', token });
+  },
+
+  revoke(token: string, orgId: string, id: string): Promise<void> {
+    return request(`/orgs/${orgId}/invitations/${id}`, { method: 'DELETE', token });
+  },
+
+  preview(invitation: string): Promise<InvitationPreview> {
+    return request('/invitations/preview', {
+      method: 'POST',
+      body: JSON.stringify({ token: invitation }),
+    });
+  },
+
+  register(
+    invitation: string,
+    password: string,
+    display_name: string
+  ): Promise<AuthResponse & { org_id: string }> {
+    return request('/invitations/register', {
+      method: 'POST',
+      body: JSON.stringify({ token: invitation, password, display_name }),
+    });
+  },
+
+  accept(token: string, invitation: string): Promise<{ org_id: string }> {
+    return request('/invitations/accept', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ token: invitation }),
+    });
   },
 };
 

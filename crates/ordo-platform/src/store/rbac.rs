@@ -151,43 +151,7 @@ impl PlatformStore {
         assigned_by: &str,
     ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-
-        sqlx::query(
-            "DELETE FROM user_org_roles
-             WHERE org_id = $1 AND user_id = $2
-               AND role_id IN (
-                 SELECT id FROM org_roles WHERE org_id = $1 AND is_system = true
-               )",
-        )
-        .bind(org_id)
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
-
-        let role_name = member_role.to_string();
-        let role_row = sqlx::query(
-            "SELECT id FROM org_roles WHERE org_id = $1 AND name = $2 AND is_system = true",
-        )
-        .bind(org_id)
-        .bind(&role_name)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        if let Some(row) = role_row {
-            let role_id: String = row.get("id");
-            sqlx::query(
-                "INSERT INTO user_org_roles (user_id, org_id, role_id, assigned_at, assigned_by)
-                 VALUES ($1, $2, $3, NOW(), $4)
-                 ON CONFLICT (user_id, org_id, role_id) DO NOTHING",
-            )
-            .bind(user_id)
-            .bind(org_id)
-            .bind(&role_id)
-            .bind(assigned_by)
-            .execute(&mut *tx)
-            .await?;
-        }
-
+        set_system_role(&mut tx, org_id, user_id, member_role, assigned_by).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -209,4 +173,50 @@ impl PlatformStore {
         .await?;
         Ok(rows.into_iter().map(|r| r.get("perm")).collect())
     }
+}
+
+/// Gives a member the permissions of their role, in place of those of the last one.
+pub(super) async fn set_system_role(
+    conn: &mut sqlx::PgConnection,
+    org_id: &str,
+    user_id: &str,
+    member_role: &Role,
+    assigned_by: &str,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM user_org_roles
+         WHERE org_id = $1 AND user_id = $2
+           AND role_id IN (
+             SELECT id FROM org_roles WHERE org_id = $1 AND is_system = true
+           )",
+    )
+    .bind(org_id)
+    .bind(user_id)
+    .execute(&mut *conn)
+    .await?;
+
+    let role_name = member_role.to_string();
+    let role_row = sqlx::query(
+        "SELECT id FROM org_roles WHERE org_id = $1 AND name = $2 AND is_system = true",
+    )
+    .bind(org_id)
+    .bind(&role_name)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    if let Some(row) = role_row {
+        let role_id: String = row.get("id");
+        sqlx::query(
+            "INSERT INTO user_org_roles (user_id, org_id, role_id, assigned_at, assigned_by)
+             VALUES ($1, $2, $3, NOW(), $4)
+             ON CONFLICT (user_id, org_id, role_id) DO NOTHING",
+        )
+        .bind(user_id)
+        .bind(org_id)
+        .bind(&role_id)
+        .bind(assigned_by)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
 }

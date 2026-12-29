@@ -33,6 +33,8 @@ Built-in roles:
 | `editor` | Edit drafts and open release requests                 |
 | `viewer` | Read only                                             |
 
+Adding somebody who has no account yet gives you an invitation link to send them. It is valid for 7 days, for one person, and also works while registration is closed.
+
 Custom roles can be made from finer permissions, such as approving releases or publishing rulesets.
 
 Members get notifications for releases waiting on them, failed releases, and invitations.

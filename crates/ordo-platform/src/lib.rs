@@ -17,6 +17,7 @@ pub mod environment;
 pub mod error;
 pub mod github;
 pub mod i18n;
+pub mod invitation;
 pub mod member;
 pub mod metrics;
 pub mod middleware;
@@ -90,7 +91,9 @@ pub fn resolve_templates_dir(configured: &std::path::Path) -> std::path::PathBuf
 pub async fn connect_platform_store(config: &PlatformConfig) -> anyhow::Result<Arc<PlatformStore>> {
     let pool = sqlx::PgPool::connect(&config.database_url).await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
-    Ok(Arc::new(PlatformStore::new(pool).await?))
+    let store = PlatformStore::new(pool).await?;
+    store.create_invitations_table().await?;
+    Ok(Arc::new(store))
 }
 
 pub async fn bootstrap_platform_store(store: &Arc<PlatformStore>) -> anyhow::Result<()> {

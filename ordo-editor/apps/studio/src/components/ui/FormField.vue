@@ -14,6 +14,7 @@ const props = defineProps<{
   label: string;
   type?: 'text' | 'email' | 'password';
   autocomplete?: string;
+  readonly?: boolean;
   /** Makes way for an error, which says the same or more. */
   hint?: string;
   error?: string;
@@ -51,7 +52,8 @@ defineExpose({
         :autocomplete="autocomplete"
         :aria-invalid="error ? true : undefined"
         :aria-describedby="describedBy"
-        aria-required="true"
+        :aria-required="!readonly"
+        :readonly="readonly"
         :autocapitalize="type ? 'none' : undefined"
         :spellcheck="false"
       />
@@ -104,7 +106,13 @@ defineExpose({
   padding-right: 42px;
 }
 
-.form-field input:hover {
+.form-field input:read-only {
+  border-color: transparent;
+  background: var(--ordo-hover-bg);
+  text-overflow: ellipsis;
+}
+
+.form-field input:not(:read-only):hover {
   border-color: var(--ordo-accent);
 }
 

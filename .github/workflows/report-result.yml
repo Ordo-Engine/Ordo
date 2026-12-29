@@ -1,0 +1,88 @@
+name: Report result
+
+# Scheduled runs show up on no PR or commit, so a failure is easy to miss. This
+# keeps one open issue per check that does not pass, comments on it only when
+# the reason changes, and closes it once the check passes.
+on:
+  workflow_call:
+    inputs:
+      check:
+        description: Name of the check, used in the issue title
+        required: true
+        type: string
+      passed:
+        required: true
+        type: boolean
+      cancelled-grace-days:
+        description: >-
+          If jobs were only cancelled (GitHub had no runner), stay silent until
+          the workflow has gone this many days without a successful run
+        default: 0
+        type: number
+
+jobs:
+  issue:
+    name: Update issue
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: 'Scheduled check not passing: ${{ inputs.check }}'
+          PASSED: ${{ inputs.passed }}
+          GRACE_DAYS: ${{ inputs.cancelled-grace-days }}
+          API: repos/${{ github.repository }}/actions
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          issue=$(gh issue list --state open --limit 500 --json number,title \
+            --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
+
+          if [ "$PASSED" = true ]; then
+            if [ -n "$issue" ]; then
+              gh issue close "$issue" --comment "Passing again: $RUN"
+            fi
+            exit 0
+          fi
+
+          # Ask for each job: "needs" does not tell a failed job from one that
+          # was cancelled because it never got a runner.
+          jobs=$(gh api "$API/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[]
+            | select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped")
+            | "- \(.name): \(.conclusion)"')
+          if [ -n "$jobs" ] && ! grep -qv ': cancelled$' <<< "$jobs"; then
+            reason=cancelled
+            summary="Jobs were cancelled, most likely because GitHub had no free runner."
+            if [ "$GRACE_DAYS" -gt 0 ]; then
+              workflow=$(gh api "$API/runs/$GITHUB_RUN_ID" --jq .workflow_id)
+              since=$(gh api "$API/workflows/$workflow/runs?status=success&per_page=1" \
+                --jq '.workflow_runs[0].created_at // empty')
+              # Never succeeded: count from when the workflow was added.
+              since=${since:-$(gh api "$API/workflows/$workflow" --jq .created_at)}
+              if (( $(date +%s) - $(date -d "$since" +%s) < GRACE_DAYS * 86400 )); then
+                echo "Only cancelled jobs, and less than $GRACE_DAYS days since $since: not reporting."
+                exit 0
+              fi
+              summary="No successful run for $GRACE_DAYS days (since $since). $summary"
+            fi
+          else
+            reason=failure
+            summary="The check failed."
+          fi
+
+          body=$(printf '%s\n\n%s\n\nRun on `%s`: %s\n\n<!-- reason: %s -->' \
+            "$summary" "$jobs" "$GITHUB_REF_NAME" "$RUN" "$reason")
+          if [ -z "$issue" ]; then
+            gh issue create --title "$TITLE" --body "$body"
+            exit 0
+          fi
+          reported=$(gh issue view "$issue" --json body,comments \
+            --jq '[.body, .comments[].body | scan("<!-- reason: ([a-z]+) -->")[0]] | last // empty')
+          if [ "$reported" = "$reason" ]; then
+            echo "Issue #$issue already reports this."
+          else
+            gh issue comment "$issue" --body "$body"
+          fi

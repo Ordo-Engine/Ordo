@@ -215,7 +215,7 @@ export default function() {
 
 ### GitHub Actions
 
-Key workflow file: `.github/workflows/ci.yml`
+Key workflow files: `ci.yml` (Rust on Linux and Windows), `web.yml` (`ordo-editor/`), `macos.yml` (daily and on release tags) and `audit.yml` (dependency changes and daily), all in `.github/workflows/`
 
 ```yaml
 # Test job
@@ -223,7 +223,7 @@ test:
   runs-on: ${{ matrix.os }}
   strategy:
     matrix:
-      os: [ubuntu-latest, macos-latest, windows-latest]
+      os: [ubuntu-latest, windows-latest]
       rust: [stable, beta]
   steps:
     - uses: actions/checkout@v4

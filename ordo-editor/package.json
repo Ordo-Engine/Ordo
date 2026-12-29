@@ -15,6 +15,7 @@
     "lint": "eslint . --ext .ts,.tsx,.vue",
     "lint:fix": "eslint . --ext .ts,.tsx,.vue --fix",
     "format": "prettier --write \"**/*.{ts,tsx,vue,json,md}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,vue,json}\"",
     "typecheck": "pnpm -r typecheck"
   },
   "devDependencies": {

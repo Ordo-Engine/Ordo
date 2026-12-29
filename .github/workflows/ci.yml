@@ -130,7 +130,7 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: Run tests
-        run: cargo test -p ordo-platform --test release_baseline
+        run: cargo test -p ordo-platform --test release_baseline --test invitations
         env:
           ORDO_TEST_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
 

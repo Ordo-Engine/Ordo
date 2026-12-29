@@ -20,10 +20,10 @@ use tracing::info;
 use ordo_platform::{
     ai, analytics, auth, bootstrap_platform_store, build_app_state, catalog,
     config::PlatformConfig, connect_platform_store, contract, environment, github, i18n,
-    init_tracing, member, metrics, middleware::require_auth, notification, org, project, proxy,
-    publish_existing_tenants, release, ruleset_draft, ruleset_history, server_registry,
-    start_server_registry_maintenance, sub_org_member, sub_rules, sync, templates_api, testing,
-    AppState,
+    init_tracing, invitation, member, metrics, middleware::require_auth, notification, org,
+    project, proxy, publish_existing_tenants, release, ruleset_draft, ruleset_history,
+    server_registry, start_server_registry_maintenance, sub_org_member, sub_rules, sync,
+    templates_api, testing, AppState,
 };
 
 #[tokio::main]
@@ -78,6 +78,15 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/system/config", get(auth::system_config))
         .route("/api/v1/auth/register", post(auth::register))
         .route("/api/v1/auth/login", post(auth::login))
+        // Invitation links, for people without an account
+        .route(
+            "/api/v1/invitations/preview",
+            post(invitation::preview_invitation),
+        )
+        .route(
+            "/api/v1/invitations/register",
+            post(invitation::register_invited),
+        )
         // GitHub OAuth callback (public — GitHub redirects here)
         .route("/api/v1/github/callback", get(github::github_callback))
         // Internal: called by ordo-server (token auth inside handler)
@@ -125,6 +134,23 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/v1/orgs/:id/members/:uid",
             put(member::update_member_role).delete(member::remove_member),
+        )
+        // Invitation links
+        .route(
+            "/api/v1/orgs/:id/invitations",
+            get(invitation::list_invitations).post(invitation::create_invitation),
+        )
+        .route(
+            "/api/v1/orgs/:id/invitations/:iid",
+            axum::routing::delete(invitation::revoke_invitation),
+        )
+        .route(
+            "/api/v1/orgs/:id/invitations/:iid/renew",
+            post(invitation::renew_invitation),
+        )
+        .route(
+            "/api/v1/invitations/accept",
+            post(invitation::accept_invitation),
         )
         // Projects (decision domains)
         .route(

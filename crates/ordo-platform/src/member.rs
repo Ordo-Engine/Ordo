@@ -2,7 +2,7 @@
 
 use crate::{
     error::{ApiResult, PlatformError},
-    models::{Claims, Member, Role},
+    models::{Claims, Member, Organization, Role},
     org::load_org_and_check_role,
     AppState,
 };
@@ -47,6 +47,22 @@ impl From<&Member> for MemberResponse {
     }
 }
 
+/// Nobody can give a role higher than their own.
+pub(crate) fn check_assignable(org: &Organization, caller: &str, role: Role) -> ApiResult<()> {
+    let caller_role = org
+        .members
+        .iter()
+        .find(|m| m.user_id == caller)
+        .map(|m| m.role)
+        .unwrap_or(Role::Viewer);
+    if role > caller_role {
+        return Err(PlatformError::forbidden(
+            "Cannot assign a role higher than your own",
+        ));
+    }
+    Ok(())
+}
+
 // ── Handlers ─────────────────────────────────────────────────────────────────
 
 /// GET /api/v1/orgs/:id/members
@@ -59,7 +75,7 @@ pub async fn list_members(
     Ok(Json(org.members.iter().map(MemberResponse::from).collect()))
 }
 
-/// POST /api/v1/orgs/:id/members — invite by email (admin+)
+/// POST /api/v1/orgs/:id/members — add somebody who has an account (admin+)
 pub async fn invite_member(
     State(state): State<AppState>,
     Extension(claims): Extension<Claims>,
@@ -69,18 +85,7 @@ pub async fn invite_member(
     // Must be admin+
     let org = load_org_and_check_role(&state, &org_id, &claims.sub, Role::Admin).await?;
 
-    // Can't assign higher role than own role
-    let caller_role = org
-        .members
-        .iter()
-        .find(|m| m.user_id == claims.sub)
-        .map(|m| m.role)
-        .unwrap_or(Role::Viewer);
-    if req.role > caller_role {
-        return Err(PlatformError::forbidden(
-            "Cannot assign a role higher than your own",
-        ));
-    }
+    check_assignable(&org, &claims.sub, req.role)?;
 
     // Look up user by email
     let user = state
@@ -132,18 +137,7 @@ pub async fn update_member_role(
         return Err(PlatformError::bad_request("Cannot change your own role"));
     }
 
-    // Can't assign higher role than own role
-    let caller_role = org
-        .members
-        .iter()
-        .find(|m| m.user_id == claims.sub)
-        .map(|m| m.role)
-        .unwrap_or(Role::Viewer);
-    if req.role > caller_role {
-        return Err(PlatformError::forbidden(
-            "Cannot assign a role higher than your own",
-        ));
-    }
+    check_assignable(&org, &claims.sub, req.role)?;
 
     let updated = state
         .store

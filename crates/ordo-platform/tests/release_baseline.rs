@@ -2,6 +2,8 @@
 //! PostgreSQL. Set `ORDO_TEST_DATABASE_URL` to a server on which the tests may create
 //! databases; without it they are skipped.
 
+mod common;
+
 use axum::{
     extract::{Path, State},
     Extension, Json,
@@ -13,7 +15,7 @@ use ordo_platform::{
     models::*, release, store::FinishedDeployment, AppState,
 };
 use serde_json::json;
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::PgPool;
 use std::{future::Future, sync::Arc};
 use uuid::Uuid;
 
@@ -27,29 +29,13 @@ struct World {
     pool: PgPool,
 }
 
-/// Runs a test in a database of its own.
 async fn with_world<F: Future<Output = ()>>(test: impl FnOnce(Arc<World>) -> F) {
-    let Ok(server) = std::env::var("ORDO_TEST_DATABASE_URL") else {
-        eprintln!("skipped: ORDO_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let name = format!("ordo_test_{}", Uuid::new_v4().simple());
-    let mut admin = PgConnection::connect(&server).await.unwrap();
-    sqlx::query(&format!("CREATE DATABASE {name}"))
-        .execute(&mut admin)
-        .await
-        .unwrap();
-    let mut url = url::Url::parse(&server).unwrap();
-    url.set_path(&name);
-
-    let world = Arc::new(World::new(url.as_str()).await);
-    test(world.clone()).await;
-
-    world.pool.close().await;
-    sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
-        .execute(&mut admin)
-        .await
-        .unwrap();
+    common::with_database(|url| async move {
+        let world = Arc::new(World::new(&url).await);
+        test(world.clone()).await;
+        world.pool.close().await;
+    })
+    .await;
 }
 
 fn rule(version: &str, limit: i64) -> serde_json::Value {

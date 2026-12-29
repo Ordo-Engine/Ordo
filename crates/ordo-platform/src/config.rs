@@ -109,7 +109,7 @@ pub struct PlatformConfig {
     pub templates_dir: PathBuf,
 
     /// Allow anyone to self-register a new account via the /register endpoint.
-    /// When false (default), new users can only join through an organization invitation.
+    /// When false (default), new users can only join through an invitation link.
     #[arg(
         long = "allow-registration",
         default_value = "false",

@@ -135,7 +135,7 @@ except the HTTP listen address.
 | `ORDO_PLATFORM_CORS_ORIGINS` | `*` | *(csv)* Allowed CORS origins. **Set to real origins in production**, not `*`. |
 | `ORDO_LOG_LEVEL` | `info` | Log level. |
 | `ORDO_PLATFORM_TEMPLATES_DIR` | `./templates` | Rule template directory. Template system disabled if the path is absent. (Image bundles `/app/templates`.) |
-| `ORDO_ALLOW_REGISTRATION` | `false` | Allow self-service account registration via `/register`. When false, users join only via org invite. |
+| `ORDO_ALLOW_REGISTRATION` | `false` | Allow self-service account registration via `/register`. When false, people without an account join through an invitation link from an organization admin. |
 | `ORDO_PLATFORM_REGISTRATION_SECRET` | — | **Secret.** Shared secret required (`X-Registration-Secret`) for ordo-server registration/heartbeats. Unset = unauthenticated registration (not recommended). |
 | `ORDO_ALLOW_ORG_CREATION` | `false` | Allow authenticated users to create root-level orgs. When false, only platform admins can. |
 | `ORDO_GITHUB_CLIENT_ID` | — | GitHub OAuth App client ID. Unset = GitHub OAuth disabled. |

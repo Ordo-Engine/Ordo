@@ -2,6 +2,19 @@ use super::*;
 
 impl PlatformStore {
     pub async fn add_member(&self, org_id: &str, member: Member) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        // A link still waiting for them has nothing left to do. Locked before the member,
+        // like accepting it does.
+        sqlx::query(
+            "UPDATE member_invitations SET accepted_at = NOW(), accepted_by = $3
+             WHERE org_id = $1 AND email = LOWER($2)
+               AND accepted_at IS NULL AND revoked_at IS NULL",
+        )
+        .bind(org_id)
+        .bind(&member.email)
+        .bind(&member.user_id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "INSERT INTO members (org_id, user_id, email, display_name, role, invited_at, invited_by)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -19,8 +32,9 @@ impl PlatformStore {
         .bind(role_to_str(&member.role))
         .bind(member.invited_at)
         .bind(&member.invited_by)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(())
     }
 

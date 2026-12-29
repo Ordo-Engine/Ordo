@@ -104,6 +104,8 @@ jobs:
     needs: create-release
     runs-on: ${{ matrix.os }}
     strategy:
+      # A macOS job that gets no runner must not cancel the other platforms.
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest

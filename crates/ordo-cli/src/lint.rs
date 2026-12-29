@@ -40,7 +40,14 @@ pub fn run(args: LintArgs, json: bool) -> Result<()> {
             })
             .collect();
 
-        let mut warnings = Vec::new();
+        let mut warnings: Vec<String> = report
+            .warnings
+            .into_iter()
+            .map(|w| match w.step_id {
+                Some(s) => format!("[{s}] {}", w.message),
+                None => w.message,
+            })
+            .collect();
         let tests_path = project.tests_path(name);
         let has_tests = std::fs::read_to_string(&tests_path)
             .ok()

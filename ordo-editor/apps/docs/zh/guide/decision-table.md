@@ -68,6 +68,18 @@ discount:
 
 `collect` 没有匹配时，输出是 `[]`，`sum` 和 `count` 是 `0`，`min` 和 `max` 是 `null`。
 
+### 要求有 default 行
+
+`first` 决策表既没有 `default`，也没有能匹配所有输入的行时，`ordo validate` 和 `ordo lint` 会给出警告。想让它变成错误，在规则集的 config 里设置 `requireDefault`（写成 `require_default` 也行）：
+
+```json
+"config": { "name": "fees", "version": "1.0.0", "requireDefault": true }
+```
+
+这个设置只影响检查，不影响执行。
+
+### 累加匹配的行
+
 把所有命中行的风险分加起来：
 
 ```json

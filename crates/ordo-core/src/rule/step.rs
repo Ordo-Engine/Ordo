@@ -107,6 +107,27 @@ impl Step {
         }
         Ok(())
     }
+
+    /// Like [`Step::compile`], but goes on after an error and returns a message
+    /// for each branch whose condition does not parse.
+    pub(super) fn compile_all(&mut self) -> Vec<String> {
+        let StepKind::Decision { branches, .. } = &mut self.kind else {
+            return self.compile().err().iter().map(|e| e.to_string()).collect();
+        };
+        let single = branches.len() == 1;
+        branches
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, branch)| {
+                let e = branch.compile().err()?;
+                Some(if single {
+                    e.to_string()
+                } else {
+                    format!("branch {}: {e}", i + 1)
+                })
+            })
+            .collect()
+    }
 }
 
 /// Step builder for decision steps

@@ -82,6 +82,7 @@ export function deserializeRuleSet(json: string): RuleSet {
       outputSchema: data.config.outputSchema,
       enableTrace: data.config.enableTrace,
       timeout: data.config.timeout,
+      requireDefault: data.config.requireDefault ?? data.config.require_default,
       metadata: data.config.metadata,
     },
     startStepId: data.startStepId,
@@ -430,6 +431,7 @@ function deserializeTableDocument(data: Record<string, unknown>): DecisionTableD
       outputSchema: config.outputSchema as RuleSet['config']['outputSchema'],
       enableTrace: config.enableTrace as boolean | undefined,
       timeout: config.timeout as number | undefined,
+      requireDefault: (config.requireDefault ?? config.require_default) as boolean | undefined,
     },
     table: {
       name: (table.name as string) || '',

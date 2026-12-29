@@ -34,10 +34,12 @@ async function bootstrap() {
   // bounce to login with a redirect back — otherwise the app is stuck in a broken
   // shell, silently 401-looping, with no way to recover but a manual logout.
   const auth = useAuthStore();
-  setUnauthorizedHandler(() => {
+  setUnauthorizedHandler(async () => {
     if (!auth.isLoggedIn) return;
     auth.logout();
-    if (router.currentRoute.value.name !== 'login') {
+    // While the first page loads there is no current route yet.
+    await router.isReady();
+    if (!router.currentRoute.value.meta.public) {
       router.replace({ name: 'login', query: { redirect: wantedPath } });
     }
   });

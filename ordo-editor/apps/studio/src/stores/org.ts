@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
-import { orgApi, memberApi, subOrgMemberApi } from '@/api/platform-client';
+import { orgApi, memberApi, invitationApi, subOrgMemberApi } from '@/api/platform-client';
 import { useAuthStore } from './auth';
-import type { Member, OrgResponse, Organization, Role } from '@/api/types';
+import { useSystemStore } from './system';
+import type { Invitation, Member, OrgResponse, Organization, Role } from '@/api/types';
 
 const CURRENT_ORG_KEY = 'ordo_studio_current_org';
 
@@ -12,6 +13,7 @@ export const useOrgStore = defineStore('org', () => {
   const orgs = ref<OrgResponse[]>([]);
   const currentOrg = ref<Organization | null>(null);
   const members = ref<Member[]>([]);
+  const invitations = ref<Invitation[]>([]);
   const loading = ref(false);
 
   /** Sub-orgs keyed by parent org id. Populated on demand. */
@@ -146,11 +148,45 @@ export const useOrgStore = defineStore('org', () => {
     }
   }
 
-  async function inviteMember(orgId: string, email: string, role: Role) {
+  /** Adds whoever has an account. For anybody else, returns the token of a link to send. */
+  async function inviteMember(orgId: string, email: string, role: Role): Promise<string | null> {
     if (!auth.token) throw new Error('Not authenticated');
-    const member = await memberApi.invite(auth.token, orgId, email, role);
-    members.value.push(member);
-    return member;
+    try {
+      const member = await memberApi.invite(auth.token, orgId, email, role);
+      members.value.push(member);
+      invitations.value = invitations.value.filter((i) => i.email !== member.email.toLowerCase());
+      return null;
+    } catch (error: any) {
+      if (error.code !== 'member.user_email_not_found') throw error;
+      const system = useSystemStore();
+      // The server may have been updated since this page was opened.
+      if (!system.memberInvitations) await system.fetchConfig();
+      if (!system.memberInvitations) throw error;
+    }
+    const { invitation, token } = await invitationApi.create(auth.token, orgId, email, role);
+    invitations.value = [
+      ...invitations.value.filter((i) => i.email !== invitation.email),
+      invitation,
+    ];
+    return token;
+  }
+
+  async function fetchInvitations(orgId: string) {
+    if (!auth.token) return;
+    invitations.value = await invitationApi.list(auth.token, orgId);
+  }
+
+  async function renewInvitation(orgId: string, id: string) {
+    if (!auth.token) throw new Error('Not authenticated');
+    const { invitation, token } = await invitationApi.renew(auth.token, orgId, id);
+    invitations.value = invitations.value.map((i) => (i.id === id ? invitation : i));
+    return token;
+  }
+
+  async function revokeInvitation(orgId: string, id: string) {
+    if (!auth.token) throw new Error('Not authenticated');
+    await invitationApi.revoke(auth.token, orgId, id);
+    invitations.value = invitations.value.filter((i) => i.id !== id);
   }
 
   async function updateMemberRole(orgId: string, userId: string, role: Role) {
@@ -186,6 +222,7 @@ export const useOrgStore = defineStore('org', () => {
     currentOrg,
     currentOrgId,
     members,
+    invitations,
     loading,
     subOrgs,
     subOrgMembers,
@@ -201,6 +238,9 @@ export const useOrgStore = defineStore('org', () => {
     updateOrg,
     deleteOrg,
     inviteMember,
+    fetchInvitations,
+    renewInvitation,
+    revokeInvitation,
     updateMemberRole,
     removeMember,
     myRole,

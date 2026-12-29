@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
-import { authApi } from '@/api/platform-client';
+import { authApi, invitationApi } from '@/api/platform-client';
 import type { UserInfo } from '@/api/types';
 
 const TOKEN_KEY = 'ordo_studio_token';
@@ -40,6 +40,14 @@ export const useAuthStore = defineStore('auth', () => {
     return resp;
   }
 
+  /** Creates the account an invitation is for. Returns the organization it leads to. */
+  async function registerInvited(invitation: string, password: string, displayName: string) {
+    const resp = await invitationApi.register(invitation, password, displayName);
+    setToken(resp.token);
+    user.value = resp.user;
+    return resp.org_id;
+  }
+
   async function fetchMe() {
     if (!token.value) return;
     try {
@@ -70,6 +78,7 @@ export const useAuthStore = defineStore('auth', () => {
     isLoggedIn,
     login,
     register,
+    registerInvited,
     fetchMe,
     updateProfile,
     changePassword,

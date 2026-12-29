@@ -12,6 +12,7 @@ export const useSystemStore = defineStore('system', () => {
 
   const allowOrgCreation = computed(() => config.value?.allow_org_creation ?? false);
   const allowRegistration = computed(() => config.value?.allow_registration ?? false);
+  const memberInvitations = computed(() => config.value?.member_invitations ?? false);
 
   /** Asks every time: a new system closes both once it has its first account and organization. */
   async function fetchConfig() {
@@ -26,5 +27,13 @@ export const useSystemStore = defineStore('system', () => {
     }
   }
 
-  return { config, loading, failed, allowOrgCreation, allowRegistration, fetchConfig };
+  return {
+    config,
+    loading,
+    failed,
+    allowOrgCreation,
+    allowRegistration,
+    memberInvitations,
+    fetchConfig,
+  };
 });

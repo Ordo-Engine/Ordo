@@ -206,6 +206,7 @@ onUnmounted(() => clearTimeout(timer));
   font-size: 22px;
   font-weight: 700;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .auth__bao {
@@ -259,13 +260,14 @@ onUnmounted(() => clearTimeout(timer));
   gap: 18px;
 }
 
-.auth__panel :deep(.retry-notice) {
+.auth__panel :deep(.retry-notice:not(:last-child)) {
   margin-bottom: 20px;
 }
 
 .auth__panel :deep(.auth-text) {
   margin: 0;
   color: var(--ordo-text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .auth__panel :deep(.auth-error) {

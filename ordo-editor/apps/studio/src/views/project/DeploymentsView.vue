@@ -105,7 +105,14 @@ async function confirmRedeploy() {
       { environment_id: redeployEnvId.value }
     );
     deployments.value.unshift(newDep);
-    MessagePlugin.success(t('deployments.redeploySuccess'));
+    if (newDep.version === dep.version) {
+      MessagePlugin.success(t('deployments.redeploySuccess'));
+    } else {
+      MessagePlugin.info({
+        content: t('deployments.renumbered', { old: dep.version, version: newDep.version }),
+        duration: 8000,
+      });
+    }
   } catch (e: any) {
     MessagePlugin.error(e.message);
   } finally {
@@ -157,6 +164,10 @@ function formatDate(dt: string) {
           <span>{{ dep.deployed_by ?? '—' }}</span>
           <span class="sep">·</span>
           <span>{{ formatDate(dep.deployed_at) }}</span>
+          <template v-if="dep.concepts === null">
+            <span class="sep">·</span>
+            <span>{{ t('deployments.notFrozen') }}</span>
+          </template>
         </div>
 
         <div v-if="dep.release_note" class="release-note">{{ dep.release_note }}</div>
@@ -195,6 +206,9 @@ function formatDate(dt: string) {
           </t-select>
         </t-form-item>
       </t-form>
+      <p v-if="selectedDeployment?.concepts === null" class="redeploy-note">
+        {{ t('deployments.notFrozenHint') }}
+      </p>
       <StudioDialogActions>
         <t-button variant="outline" @click="showRedeployDialog = false">{{
           t('common.cancel')
@@ -271,6 +285,12 @@ function formatDate(dt: string) {
   font-size: 12px;
   color: var(--ordo-text-secondary);
   font-style: italic;
+}
+
+.redeploy-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ordo-text-secondary);
 }
 
 .card-actions {

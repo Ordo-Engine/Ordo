@@ -819,7 +819,9 @@ struct RollingDeploymentContext {
     env: crate::models::ProjectEnvironment,
     instances: Vec<ReleaseExecutionInstance>,
     bound_servers: Vec<crate::models::ServerNode>,
-    draft: JsonValue,
+    content: ReleaseContent,
+    /// The request dates from before its content was fixed on submission.
+    unfrozen: bool,
     strategy: RolloutStrategy,
     deployed_by: String,
     deployer_email: Option<String>,
@@ -1021,6 +1023,18 @@ async fn build_rolling_context(
             .draft
     };
 
+    // Once for all batches.
+    let content = ReleaseContent::from_stored(
+        &state,
+        &release.org_id,
+        &release.project_id,
+        &release.ruleset_name,
+        &draft,
+        release.request_snapshot.concepts.as_ref(),
+    )
+    .await
+    .map_err(|e| content_error("Release content", e))?;
+
     let deployer = state.store.get_user(&release.created_by).await?;
 
     Ok(RollingDeploymentContext {
@@ -1034,7 +1048,8 @@ async fn build_rolling_context(
         env,
         instances: execution.instances,
         bound_servers,
-        draft,
+        content,
+        unfrozen: release.request_snapshot.concepts.is_none(),
         strategy: execution.strategy,
         deployed_by: release.created_by,
         deployer_email: deployer.as_ref().map(|user| user.email.clone()),
@@ -1073,26 +1088,20 @@ async fn build_rollback_context(
             ))
         })?;
     let rollback_version = rollback_deployment.version;
+    let unfrozen = rollback_deployment.concepts.is_none();
 
-    // Re-inline sub-rules into the target snapshot before dispatching the rollback.
-    // A direct publish's deployment row stores the un-inlined authored draft, so
-    // rolling it back verbatim would ship a dangling SubRule reference (silently
-    // dropped at studio→engine conversion). Inlining is idempotent, so an
-    // already-inlined snapshot (governed releases) is untouched. A sub-rule that no
-    // longer exists makes the rollback unassemblable — a permanent failure — so map
-    // it to SetupDependencyMissing to settle as RollbackFailed instead of looping.
-    let snapshot = crate::ruleset_draft::inline_sub_rules_into_draft(
+    // Exactly what was sent then. Only a deployment from before that was recorded takes
+    // what it lacks from the project as it is now.
+    let content = ReleaseContent::from_stored(
         &state,
         &release.org_id,
         &release.project_id,
-        rollback_deployment.snapshot,
+        &release.ruleset_name,
+        &rollback_deployment.snapshot,
+        rollback_deployment.concepts.as_ref(),
     )
     .await
-    .map_err(|e| {
-        anyhow::Error::new(SetupDependencyMissing(format!(
-            "Rollback snapshot could not be assembled: {e}"
-        )))
-    })?;
+    .map_err(|e| content_error("Rollback snapshot", e))?;
 
     execution.instances.sort_by(|left, right| {
         left.batch_index
@@ -1112,11 +1121,45 @@ async fn build_rollback_context(
         rollback_version,
         env,
         instances: execution.instances,
-        snapshot,
+        content,
+        unfrozen,
         strategy: execution.strategy,
         actor: system_history_actor("release_worker"),
         release_note: Some(format!("Rollback for release {}", release_request_id)),
     })
+}
+
+/// Content that can't be put together won't get better by trying again.
+fn content_error(what: &str, err: PlatformError) -> anyhow::Error {
+    match err {
+        PlatformError::Internal(err) => err,
+        err => anyhow::Error::new(SetupDependencyMissing(format!(
+            "{what} could not be assembled: {err}"
+        ))),
+    }
+}
+
+/// Leave a mark in the history that the concepts, and for old direct publishes the
+/// sub-rules, were taken as they are now.
+async fn note_unfrozen_content(
+    state: &AppState,
+    release_id: &str,
+    execution_id: &str,
+    version: &str,
+) {
+    let _ = append_release_history(
+        state,
+        release_id,
+        Some(execution_id),
+        None,
+        ReleaseHistoryScope::Execution,
+        "content_not_frozen",
+        &system_history_actor("release_worker"),
+        None,
+        None,
+        serde_json::json!({ "version": version }),
+    )
+    .await;
 }
 
 /// Compute per-batch instance count from strategy.
@@ -1167,7 +1210,8 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
         env,
         instances,
         bound_servers,
-        draft,
+        content,
+        unfrozen,
         strategy,
         deployed_by,
         deployer_email,
@@ -1206,6 +1250,10 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
         }),
     )
     .await;
+
+    if unfrozen {
+        note_unfrozen_content(&state, &release_id, &execution_id, &version).await;
+    }
 
     'batches: for (batch_idx, batch) in pairs.chunks(batch_size).enumerate() {
         let batch_num = batch_idx + 1;
@@ -1351,7 +1399,7 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
             &env,
             &project_id,
             &ruleset_name,
-            &draft,
+            &content.engine,
             &version,
             Some(&execution_id),
             Some(target_server_ids.as_slice()),
@@ -1624,7 +1672,8 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
         ruleset_name: ruleset_name.clone(),
         version: version.clone(),
         release_note: release_note.clone(),
-        snapshot: draft.clone(),
+        snapshot: content.ruleset.clone(),
+        concepts: Some(content.concepts),
         deployed_at: Utc::now(),
         deployed_by: Some(deployed_by.clone()),
         status: DeploymentStatus::Success,
@@ -1677,7 +1726,8 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
     }
 
     let entry = RulesetHistoryEntry {
-        id: Uuid::new_v4().to_string(),
+        // Link history to this deployment even when another environment uses the same version.
+        id: publish_deployment_id.unwrap_or(deployment.id),
         ruleset_name: ruleset_name.clone(),
         action: format!("released to {}", env.name),
         source: RulesetHistorySource::Publish,
@@ -1685,7 +1735,7 @@ async fn run_rolling_deployment(ctx: RollingDeploymentContext) {
         author_id: deployed_by.clone(),
         author_email: deployer_email.unwrap_or_default(),
         author_display_name: deployer_display_name.unwrap_or_default(),
-        snapshot: draft,
+        snapshot: content.ruleset,
     };
     let _ = state
         .store
@@ -1908,7 +1958,9 @@ struct RollbackDeploymentContext {
     rollback_version: String,
     env: crate::models::ProjectEnvironment,
     instances: Vec<ReleaseExecutionInstance>,
-    snapshot: JsonValue,
+    content: ReleaseContent,
+    /// The deployment dates from before deployments recorded all that was sent.
+    unfrozen: bool,
     strategy: RolloutStrategy,
     actor: ReleaseHistoryActor,
     release_note: Option<String>,
@@ -2018,7 +2070,8 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
         rollback_version,
         env,
         mut instances,
-        snapshot,
+        content,
+        unfrozen,
         strategy: _strategy,
         actor,
         release_note,
@@ -2038,6 +2091,10 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
     let system_actor = system_history_actor("release_rollback_worker");
     let mut failed = false;
     let mut terminal_batch = 0;
+
+    if unfrozen {
+        note_unfrozen_content(&state, &release_id, &execution_id, &rollback_version).await;
+    }
 
     for batch_index in 1..=total_batches {
         let batch_instances = instances
@@ -2147,7 +2204,7 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
             &env,
             &project_id,
             &ruleset_name,
-            &snapshot,
+            &content.engine,
             &rollback_version,
             Some(&execution_id),
             Some(target_server_ids.as_slice()),
@@ -2411,7 +2468,8 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
         ruleset_name: ruleset_name.clone(),
         version: rollback_version.clone(),
         release_note,
-        snapshot: snapshot.clone(),
+        snapshot: content.ruleset.clone(),
+        concepts: Some(content.concepts),
         deployed_at: Utc::now(),
         // Has to be a user, and the worker is none.
         deployed_by: None,
@@ -2455,7 +2513,7 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
         .await;
 
     let entry = RulesetHistoryEntry {
-        id: Uuid::new_v4().to_string(),
+        id: deployment.id,
         ruleset_name: ruleset_name.clone(),
         action: format!("rolled back in {}", env.name),
         source: RulesetHistorySource::Publish,
@@ -2463,7 +2521,7 @@ async fn run_rollback_deployment(ctx: RollbackDeploymentContext) {
         author_id: actor.actor_id.clone().unwrap_or_default(),
         author_email: actor.actor_email.clone().unwrap_or_default(),
         author_display_name: actor.actor_name.clone().unwrap_or_default(),
-        snapshot,
+        snapshot: content.ruleset,
     };
     let _ = state
         .store
@@ -3048,12 +3106,12 @@ async fn control_release_execution(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn publish_release_via_nats(
+pub(crate) async fn publish_release_via_nats(
     state: &AppState,
     env: &crate::models::ProjectEnvironment,
     project_id: &str,
     ruleset_name: &str,
-    ruleset_json: &JsonValue,
+    engine_ruleset: &JsonValue,
     version: &str,
     release_execution_id: Option<&str>,
     target_server_ids: Option<&[String]>,
@@ -3063,9 +3121,7 @@ async fn publish_release_via_nats(
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("NATS publisher is not configured"))?;
 
-    let concepts = state.store.get_concepts("", project_id).await?;
-    let normalized_ruleset = normalize_release_ruleset_json_with_concepts(ruleset_json, &concepts)?;
-    let json_str = serde_json::to_string(&normalized_ruleset)?;
+    let json_str = serde_json::to_string(engine_ruleset)?;
 
     let prefix = env
         .nats_subject_prefix
@@ -3085,88 +3141,10 @@ async fn publish_release_via_nats(
         .await
 }
 
-fn looks_like_engine_ruleset(ruleset: &JsonValue) -> bool {
-    ruleset
-        .get("config")
-        .and_then(|config| config.get("entry_step"))
-        .and_then(JsonValue::as_str)
-        .is_some()
-        && ruleset.get("steps").is_some_and(JsonValue::is_object)
-}
-
-fn looks_like_studio_ruleset(ruleset: &JsonValue) -> bool {
-    ruleset
-        .get("startStepId")
-        .and_then(JsonValue::as_str)
-        .is_some()
-        && ruleset.get("steps").is_some_and(JsonValue::is_array)
-}
-
-#[cfg(test)]
-fn normalize_release_ruleset_json(ruleset: &JsonValue) -> anyhow::Result<JsonValue> {
-    normalize_release_ruleset_json_with_concepts(ruleset, &[])
-}
-
-fn normalize_release_ruleset_json_with_concepts(
-    ruleset: &JsonValue,
-    concepts: &[crate::models::ConceptDefinition],
-) -> anyhow::Result<JsonValue> {
-    if looks_like_engine_ruleset(ruleset) {
-        return Ok(ruleset.clone());
-    }
-
-    if looks_like_studio_ruleset(ruleset) {
-        return crate::ruleset_draft::studio_draft_to_engine_json_with_concepts(ruleset, concepts)
-            .map_err(anyhow::Error::from);
-    }
-
-    Err(anyhow::anyhow!(
-        "Release payload must be either studio format or engine format"
-    ))
-}
-
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn normalize_release_ruleset_json_converts_studio_snapshot() {
-        let studio_ruleset = serde_json::json!({
-            "config": {
-                "name": "coupon",
-                "version": "1.2.3",
-                "description": "demo",
-                "timeout": 0,
-                "enableTrace": false,
-                "metadata": {}
-            },
-            "startStepId": "done",
-            "steps": [
-                {
-                    "id": "done",
-                    "name": "Done",
-                    "type": "terminal",
-                    "code": "OK",
-                    "message": {
-                        "type": "literal",
-                        "value": "done",
-                        "valueType": "string"
-                    },
-                    "output": []
-                }
-            ],
-            "groups": []
-        });
-
-        let normalized = normalize_release_ruleset_json(&studio_ruleset)
-            .expect("studio snapshot should convert");
-
-        assert_eq!(normalized["config"]["entry_step"].as_str(), Some("done"));
-        assert_eq!(normalized["config"]["version"].as_str(), Some("1.2.3"));
-        assert!(normalized["steps"].is_object());
-        assert!(normalized["steps"].get("done").is_some());
-    }
 
     #[test]
     fn setup_dependency_missing_is_distinguished_from_transient_errors() {

@@ -9,20 +9,16 @@ use axum::{
     Extension, Json,
 };
 use chrono::{DateTime, Duration, Utc};
-use clap::Parser;
+use common::{policy, ORG, PROJECT, USER};
 use ordo_platform::{
-    build_app_state, config::PlatformConfig, connect_platform_store, error::PlatformError,
-    models::*, release, store::FinishedDeployment, AppState,
+    error::PlatformError, models::*, release, store::FinishedDeployment, AppState,
 };
 use serde_json::json;
 use sqlx::PgPool;
 use std::{future::Future, sync::Arc};
 use uuid::Uuid;
 
-const ORG: &str = "org";
-const PROJECT: &str = "project";
 const RULESET: &str = "refund";
-const USER: &str = "owner";
 
 struct World {
     state: AppState,
@@ -55,116 +51,8 @@ fn rule(version: &str, limit: i64) -> serde_json::Value {
 
 impl World {
     async fn new(url: &str) -> Self {
-        let config = Arc::new(PlatformConfig::parse_from([
-            "ordo-platform",
-            "--database-url",
-            url,
-            "--jwt-secret",
-            "a-secret-that-is-only-used-by-this-test",
-        ]));
-        let store = connect_platform_store(&config).await.unwrap();
-        let now = Utc::now();
-        store
-            .save_user(&User {
-                id: USER.into(),
-                email: "owner@example.test".into(),
-                password_hash: String::new(),
-                display_name: "Owner".into(),
-                created_at: now,
-                last_login: None,
-            })
-            .await
-            .unwrap();
-        store
-            .save_org(&Organization {
-                id: ORG.into(),
-                name: ORG.into(),
-                description: None,
-                created_at: now,
-                created_by: USER.into(),
-                members: vec![Member {
-                    user_id: USER.into(),
-                    email: "owner@example.test".into(),
-                    display_name: "Owner".into(),
-                    role: Role::Owner,
-                    invited_at: now,
-                    invited_by: USER.into(),
-                }],
-                parent_org_id: None,
-                depth: 0,
-            })
-            .await
-            .unwrap();
-        store.seed_system_roles(ORG).await.unwrap();
-        store
-            .sync_member_system_role(ORG, USER, &Role::Owner, USER)
-            .await
-            .unwrap();
-        store
-            .save_project(&Project {
-                id: PROJECT.into(),
-                name: PROJECT.into(),
-                description: None,
-                org_id: ORG.into(),
-                created_at: now,
-                created_by: USER.into(),
-                server_id: None,
-            })
-            .await
-            .unwrap();
-        store
-            .upsert_server(&ServerNode {
-                id: "server".into(),
-                name: "server".into(),
-                url: "http://127.0.0.1:1".into(),
-                token: "token".into(),
-                org_id: Some(ORG.into()),
-                labels: json!({}),
-                version: None,
-                status: ServerStatus::Online,
-                last_seen: None,
-                registered_at: now,
-                capabilities: json!({}),
-            })
-            .await
-            .unwrap();
-        for env in ["prod", "staging"] {
-            store
-                .create_environment(
-                    env,
-                    PROJECT,
-                    &CreateEnvironmentRequest {
-                        name: env.into(),
-                        server_ids: vec!["server".into()],
-                        nats_subject_prefix: None,
-                    },
-                    false,
-                )
-                .await
-                .unwrap();
-            store
-                .create_release_policy(
-                    &policy(env),
-                    ORG,
-                    Some(PROJECT),
-                    &CreateReleasePolicyRequest {
-                        name: env.into(),
-                        scope: ReleasePolicyScope::Project,
-                        target_type: ReleasePolicyTargetType::Environment,
-                        target_id: env.into(),
-                        description: None,
-                        min_approvals: 1,
-                        allow_self_approval: true,
-                        approver_ids: vec![USER.into()],
-                        rollout_strategy: RolloutStrategy::default(),
-                        rollback_policy: RollbackPolicy::default(),
-                    },
-                )
-                .await
-                .unwrap();
-        }
         Self {
-            state: build_app_state(config, store, false).await.unwrap(),
+            state: common::project_state(url, &["server"], None, RolloutStrategy::default()).await,
             pool: PgPool::connect(url).await.unwrap(),
         }
     }
@@ -302,10 +190,6 @@ impl World {
     }
 }
 
-fn policy(env: &str) -> String {
-    format!("{env}-policy")
-}
-
 fn deployment(env: &str, version: &str, limit: i64, at: DateTime<Utc>) -> RulesetDeployment {
     RulesetDeployment {
         id: Uuid::new_v4().to_string(),
@@ -316,6 +200,7 @@ fn deployment(env: &str, version: &str, limit: i64, at: DateTime<Utc>) -> Rulese
         version: version.into(),
         release_note: None,
         snapshot: rule(version, limit),
+        concepts: None,
         deployed_at: at,
         deployed_by: Some(USER.into()),
         status: DeploymentStatus::Success,

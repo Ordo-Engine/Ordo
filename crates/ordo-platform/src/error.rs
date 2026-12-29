@@ -345,6 +345,10 @@ fn code_for_message(status: StatusCode, message: &str) -> ErrorDescriptor {
         (StatusCode::FORBIDDEN, "Editor role required for write operations") => {
             "auth.editor_role_required"
         }
+        (
+            StatusCode::FORBIDDEN,
+            "Rules on engines cannot be changed through this proxy. Publish the rule or submit a release request",
+        ) => "engine.changes_not_allowed",
         (StatusCode::FORBIDDEN, "Requester cannot approve their own release request") => {
             "release.self_approval_forbidden"
         }
@@ -412,6 +416,14 @@ fn code_for_message(status: StatusCode, message: &str) -> ErrorDescriptor {
         (StatusCode::CONFLICT, "Published ruleset changes require a new version number") => {
             "ruleset.version_bump_required"
         }
+        (
+            StatusCode::CONFLICT,
+            "Other content was already released to this environment under this version number. Give the rule a new version number and release it again",
+        ) => "release.version_reused",
+        (
+            StatusCode::CONFLICT,
+            "Other content was released under this version number in the meantime. Submit the release again to get a new number",
+        ) => "release.version_reused",
         (
             StatusCode::CONFLICT,
             "Release execution cannot be rolled back from its current status",

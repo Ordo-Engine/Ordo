@@ -224,6 +224,9 @@ async function handleSubmit() {
       affected_instance_count: targetPreview.value?.affected_instance_count ?? 0,
     });
     clearDraft();
+    if (created.version !== form.value.version) {
+      projectStore.adoptVersion(created.ruleset_name, created.version);
+    }
     MessagePlugin.success(t('releaseCenter.requestCreated'));
     router.replace({
       name: 'project-release-request-detail',

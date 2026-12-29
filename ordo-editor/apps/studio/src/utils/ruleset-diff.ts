@@ -6,6 +6,7 @@ import {
   type SchemaField,
   type Step,
 } from '@ordo-engine/editor-core';
+import type { ReleaseConcept } from '@/api/types';
 
 /**
  * Field-level comparison of two rulesets, for people who approve a change.
@@ -30,6 +31,7 @@ export type DiffField =
   | 'mapping'
   | 'tags'
   | 'group'
+  | 'expression'
   | 'details'
   | 'inputs'
   | 'outputs';
@@ -61,6 +63,16 @@ export interface RulesetDiff extends GraphDiff {
   subRules: Array<GraphDiff & { name: string; kind: ChangeKind }>;
   /** Used on both sides, but only one of them holds the content to compare. */
   unknownSubRules: string[];
+}
+
+export interface ConceptChange {
+  name: string;
+  /** Absent when there is nothing to compare with. */
+  kind?: ChangeKind;
+  before: string | null;
+  after: string | null;
+  /** Other concepts of the rule that are computed from this one. */
+  usedBy: string[];
 }
 
 interface Graph {
@@ -362,4 +374,33 @@ export function diffRulesets(before: RuleSet | null, after: RuleSet): RulesetDif
     subRules.push({ name, kind: !a ? 'added' : !b ? 'removed' : 'modified', ...diff });
   }
   return { ...main, subRules, unknownSubRules };
+}
+
+const mentions = (concept: ReleaseConcept, name: string) =>
+  concept.dependencies?.includes(name) ||
+  (concept.expression.match(/[\w.$]+/g) ?? []).some((word) => word.replace(/^\$\.?/, '') === name);
+
+/** Null `before` means unknown: the concepts are listed without saying what changed. */
+export function diffConcepts(
+  before: ReleaseConcept[] | null,
+  after: ReleaseConcept[]
+): ConceptChange[] {
+  const expression = (list: ReleaseConcept[], name: string) =>
+    list.find((concept) => concept.name === name)?.expression ?? null;
+  const names = new Set([...after, ...(before ?? [])].map((concept) => concept.name));
+  return [...names]
+    .map((name): ConceptChange => {
+      const from = expression(before ?? [], name);
+      const to = expression(after, name);
+      const kind = from === null ? 'added' : to === null ? 'removed' : 'modified';
+      const users = to === null ? before ?? [] : after;
+      return {
+        name,
+        ...(before && { kind }),
+        before: from,
+        after: to,
+        usedBy: users.filter((c) => c.name !== name && mentions(c, name)).map((c) => c.name),
+      };
+    })
+    .filter((change) => !before || change.before !== change.after);
 }

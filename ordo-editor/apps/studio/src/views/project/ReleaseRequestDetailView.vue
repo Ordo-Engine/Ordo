@@ -26,7 +26,7 @@ import { formatDateTime } from '@/utils/date';
 import { DEPLOYMENT_LIMIT, releaseBaseline } from '@/utils/release-baseline';
 import { executionOutcome, isLive, requestTheme } from '@/utils/release-status';
 import { normalizeRuleset } from '@/utils/ruleset';
-import { diffRulesets } from '@/utils/ruleset-diff';
+import { diffConcepts, diffRulesets } from '@/utils/ruleset-diff';
 
 const route = useRoute();
 const { t, locale } = useI18n();
@@ -120,16 +120,50 @@ const diff = computed(() => {
   const live = baseline.value.live?.snapshot;
   return diffRulesets(live ? normalizeRuleset(live, name) : null, normalizeRuleset(target, name));
 });
+const unknownConcepts = computed(() => baseline.value?.live?.concepts === null);
+const concepts = computed(() => {
+  const target = request.value?.request_snapshot.concepts;
+  if (!target || !baseline.value) return undefined;
+  const { live } = baseline.value;
+  return diffConcepts(live ? live.concepts ?? null : [], target);
+});
+/** What to know about the content beside the comparison. */
+const notes = computed(() => {
+  const r = request.value;
+  if (!r) return [];
+  const { concepts: fixed, renumbered_from: old } = r.request_snapshot;
+  const updated = (r.updates_since_submission ?? []).map((item) => item.name);
+  const names = new Intl.ListFormat(locale.value).format(updated);
+  const waiting = ['pending_approval', 'approved', 'failed'].includes(r.status);
+  return [
+    updated.length && t('workbench.updatedSince', { names }),
+    old &&
+      t('workbench.renumbered', {
+        old,
+        version: r.version,
+        environment: r.environment_name ?? '—',
+      }),
+    fixed === null && t(waiting ? 'workbench.notFrozenYet' : 'workbench.notFrozen'),
+    fixed?.length &&
+      unknownConcepts.value &&
+      t('workbench.conceptsUnknown', { version: fromVersion.value ?? '' }),
+  ].filter(Boolean);
+});
 /** What the server noted on submission, for when the contents can't be compared. */
 const stepNames = computed(() => {
   const noted = request.value?.content_diff;
   if (!noted) return [];
   const rows = (kind: string, items: Array<{ name: string }> = []) =>
-    items.map((item) => ({ kind, name: item.name }));
+    items.map((item) => ({ kind, name: item.name, detail: '' }));
   return [
     ...rows('modified', [...noted.modified_steps, ...(noted.modified_sub_rules ?? [])]),
     ...rows('added', [...noted.added_steps, ...(noted.added_sub_rules ?? [])]),
     ...rows('removed', [...noted.removed_steps, ...(noted.removed_sub_rules ?? [])]),
+    ...(noted.concept_changes ?? []).map(({ name, before, after }) => ({
+      kind: before === null ? 'added' : after === null ? 'removed' : 'modified',
+      name,
+      detail: [before, after].filter((expression) => expression !== null).join(' → '),
+    })),
   ];
 });
 
@@ -269,10 +303,16 @@ function confirmExecute() {
 function confirmRollback() {
   const dialog = DialogPlugin.confirm({
     header: t('releaseCenter.rollbackDialog'),
-    body: t('releaseCenter.rollbackConfirm', {
-      title: request.value!.title,
-      version: rollbackVersion.value,
-    }),
+    body: [
+      t('releaseCenter.rollbackConfirm', {
+        title: request.value!.title,
+        version: rollbackVersion.value,
+      }),
+      unknownConcepts.value &&
+        t('workbench.rollbackNotFrozen', { version: rollbackVersion.value ?? '' }),
+    ]
+      .filter(Boolean)
+      .join(' '),
     confirmBtn: { content: t('releaseCenter.rollbackConfirmBtn'), theme: 'danger' },
     cancelBtn: t('common.cancel'),
     onConfirm: async () => {
@@ -432,6 +472,9 @@ const settings = computed(() => {
                 {{ formatDateTime(request.created_at, locale) }}
               </footer>
             </blockquote>
+            <p v-for="note in notes" :key="String(note)" class="review__note" role="status">
+              {{ note }}
+            </p>
             <p v-if="baseline?.submittedAgainst" class="review__note" role="status">
               {{
                 t('workbench.liveChanged', {
@@ -440,7 +483,7 @@ const settings = computed(() => {
                 })
               }}
             </p>
-            <RulesetDiffView v-if="diff" :diff="diff" />
+            <RulesetDiffView v-if="diff" :diff="diff" :concepts="concepts" />
             <template v-else>
               <p class="review__note" role="status">
                 {{ t('workbench.noBaseline', { version: fromVersion ?? '' }) }}
@@ -448,6 +491,7 @@ const settings = computed(() => {
               <ul class="review__steps">
                 <li v-for="step in stepNames" :key="step.kind + step.name">
                   {{ step.name }} <span>{{ t(`workbench.kind.${step.kind}`) }}</span>
+                  <code v-if="step.detail">{{ step.detail }}</code>
                 </li>
               </ul>
             </template>
@@ -699,7 +743,12 @@ const settings = computed(() => {
   line-height: 1.9;
 }
 
-.review__steps span {
+.review__note + .review__note {
+  padding-top: 0;
+}
+
+.review__steps span,
+.review__steps code {
   margin-left: 8px;
   color: var(--ordo-text-secondary);
 }

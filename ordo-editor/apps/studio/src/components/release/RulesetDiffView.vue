@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { FieldChange, GraphDiff, RulesetDiff, StepChange } from '@/utils/ruleset-diff';
+import type {
+  ConceptChange,
+  FieldChange,
+  GraphDiff,
+  RulesetDiff,
+  StepChange,
+} from '@/utils/ruleset-diff';
 
-const props = defineProps<{ diff: RulesetDiff }>();
-const { t } = useI18n();
+const props = defineProps<{ diff: RulesetDiff; concepts?: ConceptChange[] }>();
+const { t, locale } = useI18n();
 
 const ORDER = { modified: 0, added: 1, removed: 2 };
 
@@ -15,6 +21,8 @@ interface Section {
   kind?: StepChange['kind'];
   /** The sub-rule a step belongs to. */
   within?: string;
+  /** Set for concepts: the concepts computed from it. */
+  usedBy?: string[];
   changes: FieldChange[];
 }
 
@@ -43,17 +51,28 @@ function sections(graph: GraphDiff, within?: string): Section[] {
   ];
 }
 
+const conceptSections = computed<Section[]>(() =>
+  (props.concepts ?? []).map(({ name, kind, before, after, usedBy }) => ({
+    key: `concept/${name}`,
+    title: name,
+    kind,
+    usedBy,
+    changes: [{ field: 'expression', before, after }],
+  }))
+);
 const all = computed(() => [
   ...sections(props.diff),
   ...props.diff.subRules.flatMap((sub) => sections(sub, sub.name)),
+  ...conceptSections.value,
 ]);
+const list = (names: string[]) => new Intl.ListFormat(locale.value).format(names);
 const count = (kind: string) => all.value.filter((section) => section.kind === kind).length;
 </script>
 
 <template>
   <div class="diff">
     <p v-if="!all.length && !diff.unknownSubRules.length" class="diff__empty">
-      {{ t('workbench.diffNone') }}
+      {{ t(concepts ? 'workbench.diffNone' : 'workbench.diffWithoutConcepts') }}
     </p>
     <p v-else class="diff__count">
       <span>{{ t('workbench.diffModified', { n: count('modified') }) }}</span>
@@ -72,6 +91,14 @@ const count = (kind: string) => all.value.filter((section) => section.kind === k
         <small v-if="section.within"
           >{{ t('workbench.type.sub_rule') }} <code>{{ section.within }}</code></small
         >
+        <small v-if="section.usedBy">
+          {{ t('workbench.type.concept') }} ·
+          {{
+            section.usedBy.length
+              ? t('workbench.conceptAffectsVia', { names: list(section.usedBy) })
+              : t('workbench.conceptAffects')
+          }}
+        </small>
         <em v-if="section.kind" :class="`is-${section.kind}`">{{
           t(`workbench.kind.${section.kind}`)
         }}</em>
@@ -84,7 +111,9 @@ const count = (kind: string) => all.value.filter((section) => section.kind === k
           </dt>
           <dd :class="{ 'is-pair': c.before !== null && c.after !== null }">
             <del v-if="c.before !== null">{{ c.before }}</del>
-            <ins v-if="c.after !== null">{{ c.after }}</ins>
+            <ins v-if="c.after !== null" :class="{ 'is-plain': section.usedBy && !section.kind }">{{
+              c.after
+            }}</ins>
           </dd>
         </div>
       </dl>
@@ -220,6 +249,17 @@ ins {
 
 ins::before {
   content: '+ ';
+}
+
+ins.is-plain {
+  padding-left: 8px;
+  background: var(--ordo-bg-toolbar);
+  color: var(--ordo-text-primary);
+  text-indent: 0;
+}
+
+ins.is-plain::before {
+  content: none;
 }
 
 @media (max-width: 720px) {

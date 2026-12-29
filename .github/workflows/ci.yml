@@ -129,10 +129,15 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      # Not a service container: those can't be given the flag for JetStream.
+      - name: Start NATS
+        run: docker run -d -p 4222:4222 nats:2.10-alpine -js
+
       - name: Run tests
-        run: cargo test -p ordo-platform --test release_baseline --test invitations
+        run: cargo test -p ordo-platform --test release_baseline --test invitations --test frozen_release
         env:
           ORDO_TEST_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
+          ORDO_TEST_NATS_URL: nats://localhost:4222
 
   bench:
     name: Benchmark

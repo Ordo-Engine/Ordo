@@ -1,3 +1,4 @@
+use super::ReleaseConcept;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -49,6 +50,10 @@ pub struct RulesetDeployment {
     pub version: String,
     pub release_note: Option<String>,
     pub snapshot: JsonValue,
+    /// The concepts sent with `snapshot`, which then has its sub-rules inlined. `None` on
+    /// deployments made before this was recorded: what was sent isn't known exactly.
+    #[serde(default)]
+    pub concepts: Option<Vec<ReleaseConcept>>,
     pub deployed_at: DateTime<Utc>,
     pub deployed_by: Option<String>,
     pub status: DeploymentStatus,

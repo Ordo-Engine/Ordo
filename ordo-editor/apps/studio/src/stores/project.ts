@@ -178,6 +178,8 @@ export const useProjectStore = defineStore('project', () => {
     if (!org) throw new Error('No active org');
     const draft = await rulesetDraftApi.get(auth.token, org.id, currentProject.value.id, name);
     const ruleset = normalizeRuleset(draft.draft, name);
+    // Older forms let people edit config.name without renaming the rule.
+    ruleset.config = { ...ruleset.config, name };
     const draft_seq = draft.draft_seq;
     upsertDraftMeta(pickDraftMeta(draft));
 
@@ -270,6 +272,7 @@ export const useProjectStore = defineStore('project', () => {
     expectedSeq: number
   ): Promise<DraftSaveResult> {
     const scope = draftScope(name);
+    ruleset = { ...ruleset, config: { ...ruleset.config, name } };
     const version = stripVersionSuffix(ruleset.config.version);
     const bump = async () => renumber(ruleset, version, (await loadVersions(name)).used);
     const save = async (next: RuleSet): Promise<DraftSaveResult> => {
@@ -367,6 +370,16 @@ export const useProjectStore = defineStore('project', () => {
     return null;
   }
 
+  /** The server released a draft under another number than it had, and renumbered it. */
+  function adoptVersion(name: string, version: string) {
+    const meta = draftMetas.value.find((item) => item.name === name);
+    if (meta) upsertDraftMeta({ ...meta, draft_version: version });
+    const tab = openTabs.value.find((item) => item.name === name);
+    if (tab) {
+      tab.ruleset = { ...tab.ruleset, config: { ...tab.ruleset.config, version } };
+    }
+  }
+
   async function createRuleset(ruleset: RuleSet) {
     if (!auth.token || !currentProject.value) throw new Error('No active project');
     const org = orgStore.currentOrg;
@@ -375,7 +388,7 @@ export const useProjectStore = defineStore('project', () => {
     if (!name) throw new Error('Ruleset name is required');
 
     const result = await rulesetDraftApi.save(auth.token, org.id, currentProject.value.id, name, {
-      ruleset: ruleset as any,
+      ruleset: { ...ruleset, config: { ...ruleset.config, name } },
       expected_seq: 0,
     });
     if ('conflict' in result) {
@@ -443,6 +456,7 @@ export const useProjectStore = defineStore('project', () => {
     saveDraft,
     restoreDraft,
     saveRuleset,
+    adoptVersion,
     createRuleset,
     deleteRuleset,
     closeTab,

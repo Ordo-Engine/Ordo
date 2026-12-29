@@ -1,4 +1,7 @@
-use super::rulesets::{find_successful_deployment, insert_deployment};
+use super::rulesets::{
+    find_successful_deployment, insert_deployment, lock_release_target,
+    version_taken_by_other_content,
+};
 use super::*;
 use crate::release::{
     eligible_approver_ids, open_slot_for, status_after_review, visible_approvals, Approver,
@@ -28,6 +31,8 @@ pub enum RolloutConflict {
     Request,
     /// Another release of the ruleset to the environment is running.
     Target,
+    /// Other content went out to the environment under the same version number.
+    Version,
 }
 
 impl std::fmt::Display for RolloutConflict {
@@ -36,6 +41,9 @@ impl std::fmt::Display for RolloutConflict {
             Self::Request => "Release execution is already in progress",
             Self::Target => {
                 "Another rollout of this ruleset to this environment is already in progress"
+            }
+            Self::Version => {
+                "Other content was released under this version number in the meantime. Submit the release again to get a new number"
             }
         })
     }
@@ -662,13 +670,13 @@ impl PlatformStore {
     ) -> Result<ReleaseExecution> {
         let mut tx = self.pool.begin().await?;
 
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!(
-                "ordo-platform:release-target:{}:{}:{}",
-                request.project_id, request.environment_id, request.ruleset_name
-            ))
-            .execute(&mut *tx)
-            .await?;
+        lock_release_target(
+            &mut *tx,
+            &request.project_id,
+            &request.ruleset_name,
+            &request.environment_id,
+        )
+        .await?;
 
         let claimed = sqlx::query(
             "UPDATE release_requests SET status = 'executing', updated_at = NOW()
@@ -690,6 +698,32 @@ impl PlatformStore {
         .await?
         {
             return Err(RolloutConflict::Target.into());
+        }
+
+        // Two submissions can race for the same number. Check under the target
+        // lock, before recording this execution. Never change an approved number.
+        let snapshot = &request.request_snapshot;
+        if let (Some(rule), Some(concepts)) =
+            (&snapshot.target_ruleset_snapshot, &snapshot.concepts)
+        {
+            let content = crate::release::ReleaseContent::new(
+                &request.ruleset_name,
+                rule.clone(),
+                concepts.clone(),
+            )?;
+            if version_taken_by_other_content(
+                &mut *tx,
+                &request.project_id,
+                &request.ruleset_name,
+                &request.environment_id,
+                &request.version,
+                Some(&request.id),
+                &content,
+            )
+            .await?
+            {
+                return Err(RolloutConflict::Version.into());
+            }
         }
 
         // A direct publish is not a release that can be rolled back.
@@ -973,7 +1007,9 @@ impl PlatformStore {
             status,
             ReleaseInstanceStatus::Success | ReleaseInstanceStatus::RolledBack
         );
-        sqlx::query(
+        // The ACK consumer can finish between the worker's transition check
+        // and its post-publish "waiting" note. Guard that write atomically.
+        let updated = sqlx::query(
             "UPDATE release_execution_instances
              SET status = $1,
                  message = $2,
@@ -981,7 +1017,8 @@ impl PlatformStore {
                  current_version = CASE WHEN $3 THEN target_version ELSE current_version END,
                  metric_summary = COALESCE($4::jsonb, metric_summary),
                  updated_at = NOW()
-             WHERE id = $5",
+             WHERE id = $5
+               AND ($1 <> 'updating' OR status IN ('pending', 'dispatching', 'updating'))",
         )
         .bind(status.to_string())
         .bind(message)
@@ -990,6 +1027,10 @@ impl PlatformStore {
         .bind(instance_id)
         .execute(&self.pool)
         .await?;
+        anyhow::ensure!(
+            updated.rows_affected() == 1,
+            "Instance no longer awaiting dispatch"
+        );
         Ok(())
     }
 

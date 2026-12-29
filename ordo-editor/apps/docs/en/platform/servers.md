@@ -48,6 +48,6 @@ curl -X POST https://<engine>/api/v1/execute/loan-approval \
 
 Branch on `code` and read computed fields from `output`. Studio's Integrate tab fills in this call, with curl, Node, Python and Go versions, for the ruleset you pick.
 
-If an application can only reach the platform, it can go through the platform's proxy with a platform login token: `POST /api/v1/engine/<project-id>/execute/loan-approval` is forwarded to the bound engine's `/api/v1/execute/loan-approval`. Calling the engine directly is faster.
+If an application can only reach the platform, it can go through the platform's proxy with a platform login token: `POST /api/v1/engine/<project-id>/execute/loan-approval` is forwarded to the bound engine's `/api/v1/execute/loan-approval`. Calling the engine directly is faster. The proxy only reads and executes rules. To change them, [release](./releases) them.
 
 The engine is meant for internal networks. See [Running the Server](/en/guide/server#access) for the API token, TLS and limits.

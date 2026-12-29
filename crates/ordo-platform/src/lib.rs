@@ -93,6 +93,7 @@ pub async fn connect_platform_store(config: &PlatformConfig) -> anyhow::Result<A
     sqlx::migrate!("./migrations").run(&pool).await?;
     let store = PlatformStore::new(pool).await?;
     store.create_invitations_table().await?;
+    store.add_deployment_concepts().await?;
     Ok(Arc::new(store))
 }
 

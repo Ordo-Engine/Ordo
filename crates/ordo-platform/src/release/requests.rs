@@ -199,10 +199,24 @@ pub async fn create_release_request(
     let current_version = baseline
         .as_ref()
         .map(|deployment| deployment.version.clone());
-    // Inline sub-rule assets before storing the snapshot so the snapshot is self-contained.
-    let inlined =
-        inline_sub_rules_with_manifest(&state, &org_id, &project_id, draft.draft.clone()).await?;
-    let target_snapshot = inlined.draft.clone();
+    // Fixed here: reviewers see this content, and nothing else is ever sent.
+    let (mut content, sub_rule_dependencies) = ReleaseContent::from_draft(
+        &state,
+        &org_id,
+        &project_id,
+        &req.ruleset_name,
+        &draft.draft,
+    )
+    .await?;
+    let version = content
+        .claim_version(
+            &state,
+            &project_id,
+            &req.ruleset_name,
+            &req.environment_id,
+            &draft_version,
+        )
+        .await?;
 
     let approver_users = {
         let mut items = Vec::new();
@@ -221,13 +235,14 @@ pub async fn create_release_request(
 
     let version_diff = ReleaseVersionDiff {
         from_version: current_version.clone(),
-        to_version: draft_version.clone(),
+        to_version: version.clone(),
         rollback_version: current_version.clone(),
-        changed: current_version.as_deref() != Some(draft_version.as_str()),
+        changed: current_version.as_deref() != Some(version.as_str()),
     };
     let content_diff = build_release_content_diff(
-        baseline.as_ref().map(|deployment| &deployment.snapshot),
-        &target_snapshot,
+        baseline.as_ref(),
+        &content.ruleset,
+        &content.concepts,
         current_version.as_deref(),
     );
 
@@ -257,8 +272,10 @@ pub async fn create_release_request(
         rollout_strategy: policy.rollout_strategy.clone(),
         rollback_policy: policy.rollback_policy.clone(),
         affected_instance_count: req.affected_instance_count.unwrap_or_default(),
-        target_ruleset_snapshot: Some(target_snapshot.clone()),
-        sub_rule_dependencies: inlined.dependencies.clone(),
+        target_ruleset_snapshot: Some(content.ruleset),
+        sub_rule_dependencies,
+        concepts: Some(content.concepts),
+        renumbered_from: (version != draft_version).then(|| draft_version.clone()),
         publish_deployment_id: None,
         // Known once the release starts.
         rollback_deployment_id: None,
@@ -266,7 +283,7 @@ pub async fn create_release_request(
 
     let mut create_req = req;
     create_req.policy_id = Some(policy.id.clone());
-    create_req.version = draft_version;
+    create_req.version = version;
     create_req.rollback_version = current_version.clone();
     let release_id = Uuid::new_v4().to_string();
     let created = state
@@ -286,6 +303,7 @@ pub async fn create_release_request(
         )
         .await
         .map_err(PlatformError::Internal)?;
+    renumber_draft(&state, &draft, &created.version).await;
 
     let actor = user_history_actor(&claims, Some(&requester));
     append_release_history(
@@ -302,6 +320,7 @@ pub async fn create_release_request(
             "title": create_req.title,
             "ruleset_name": create_req.ruleset_name,
             "version": create_req.version,
+            "renumbered_from": request_snapshot.renumbered_from,
             "environment_id": create_req.environment_id,
             "environment_name": environment.name,
             "policy_id": create_req.policy_id,
@@ -427,12 +446,25 @@ pub async fn get_release_request(
     )
     .await?;
 
-    let item = state
+    let mut item = state
         .store
         .get_release_request(&org_id, &project_id, &release_id)
         .await
         .map_err(PlatformError::Internal)?
         .ok_or_else(|| PlatformError::not_found("Release request not found"))?;
+    if matches!(
+        item.status,
+        ReleaseRequestStatus::PendingApproval
+            | ReleaseRequestStatus::Approved
+            | ReleaseRequestStatus::Executing
+            | ReleaseRequestStatus::Failed
+    ) {
+        // Only a hint: the request has to open without it.
+        match updates_since_submission(&state, &item).await {
+            Ok(updates) => item.updates_since_submission = updates,
+            Err(e) => tracing::warn!(release_id, "Failed to look for later edits: {e}"),
+        }
+    }
     Ok(Json(item))
 }
 

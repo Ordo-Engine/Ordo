@@ -56,6 +56,7 @@ AGENTS.md              notes for coding agents
 - Every expression parses. All errors are listed, each with its step id (`<sub-rule>/<step>` inside a sub-rule).
 - Every `next_step`, sub-rule and entry step exists.
 - With an [input schema](/en/guide/rule-structure#input-schema), rules only read declared fields.
+- Every `$name` is set somewhere: by an action, a decision table, a call result or a sub-rule output. In a condition, an unset variable is no error at run time: the comparison is just false, so a typo quietly changes the result. `$data` and names tested with `exists($name)` are not reported. If your service sends an input field whose name starts with `$`, declare it in the input schema. A sub-rule sees its bindings and its own variables, not the caller's.
 
 ## Sync with the platform
 

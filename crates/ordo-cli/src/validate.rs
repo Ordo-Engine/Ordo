@@ -177,6 +177,21 @@ pub(crate) fn validate_one(
         });
     }
 
+    // a `$name` nothing assigns is almost always a typo: a condition does not
+    // fail on it at run time, it quietly does not match
+    for (step_id, var) in ordo_core::rule::undefined_variables(&engine) {
+        let scope = if engine.steps.contains_key(&step_id) {
+            "any step"
+        } else {
+            // a sub-rule sees its bindings and its own variables only
+            "any step of this sub-rule"
+        };
+        errors.push(ValidationError {
+            step_id: Some(step_id),
+            message: format!("`{var}` is not defined by {scope}"),
+        });
+    }
+
     // graph validation (missing/dangling steps, sub-rule cycles)
     if let Err(graph_errors) = engine.validate() {
         for msg in graph_errors {

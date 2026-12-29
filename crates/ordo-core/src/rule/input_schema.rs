@@ -10,12 +10,14 @@
 //! The shape matches the Studio editor's `SchemaField`, so a schema authored
 //! there is enforced by the engine as-is.
 
-use super::model::RuleSet;
-use super::step::{Action, ActionKind, Condition, Step, StepKind};
+use super::model::{step_label, RuleSet};
+use super::step::{Action, ActionKind, Condition, Step, StepKind, SubRuleGraph};
 use crate::context::Value;
 use crate::error::{OrdoError, Result};
 use crate::expr::Expr;
+use hashbrown::HashMap as FastMap;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// Declared type of an input field
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -221,9 +223,13 @@ pub fn undeclared_fields(ruleset: &RuleSet) -> Vec<(String, String)> {
     let mut step_ids: Vec<&String> = ruleset.steps.keys().collect();
     step_ids.sort();
     for id in step_ids {
-        let mut paths = Vec::new();
-        step_fields(&ruleset.steps[id], &mut paths);
-        for path in paths {
+        let mut refs = Vec::new();
+        step_fields(&ruleset.steps[id], &mut refs);
+        for FieldRef { path, .. } in refs {
+            // `$name` is a variable and `$data.x` external data, not input.
+            if path.starts_with('$') {
+                continue;
+            }
             if !declares(schema, &path) && !found.contains(&(id.clone(), path.clone())) {
                 found.push((id.clone(), path));
             }
@@ -232,8 +238,15 @@ pub fn undeclared_fields(ruleset: &RuleSet) -> Vec<(String, String)> {
     found
 }
 
-fn step_fields(step: &Step, paths: &mut Vec<String>) {
-    let mut expr = |e: &Expr| expr_fields(e, paths);
+/// A field or `$variable` an expression reads.
+struct FieldRef {
+    path: String,
+    /// Only tested with `exists(...)`
+    exists: bool,
+}
+
+fn step_fields(step: &Step, refs: &mut Vec<FieldRef>) {
+    let mut expr = |e: &Expr| expr_fields(e, refs);
     match &step.kind {
         StepKind::Decision { branches, .. } => {
             for branch in branches {
@@ -271,33 +284,182 @@ fn action_exprs(action: &Action, f: &mut impl FnMut(&Expr)) {
     }
 }
 
-fn expr_fields(expr: &Expr, paths: &mut Vec<String>) {
+fn expr_fields(expr: &Expr, refs: &mut Vec<FieldRef>) {
     match expr {
-        Expr::Field(path) | Expr::Exists(path) => {
-            // `$name` is a variable and `$data.x` external data, not input.
-            if !path.starts_with('$') {
-                paths.push(path.clone());
-            }
-        }
+        Expr::Field(path) | Expr::Exists(path) => refs.push(FieldRef {
+            path: path.clone(),
+            exists: matches!(expr, Expr::Exists(_)),
+        }),
         Expr::Literal(_) => {}
         Expr::Binary { left, right, .. } => {
-            expr_fields(left, paths);
-            expr_fields(right, paths);
+            expr_fields(left, refs);
+            expr_fields(right, refs);
         }
-        Expr::Unary { operand, .. } => expr_fields(operand, paths),
+        Expr::Unary { operand, .. } => expr_fields(operand, refs),
         Expr::Call { args, .. } | Expr::Array(args) | Expr::Coalesce(args) => {
-            args.iter().for_each(|e| expr_fields(e, paths))
+            args.iter().for_each(|e| expr_fields(e, refs))
         }
         Expr::Conditional {
             condition,
             then_branch,
             else_branch,
         } => {
-            expr_fields(condition, paths);
-            expr_fields(then_branch, paths);
-            expr_fields(else_branch, paths);
+            expr_fields(condition, refs);
+            expr_fields(then_branch, refs);
+            expr_fields(else_branch, refs);
         }
-        Expr::Object(pairs) => pairs.iter().for_each(|(_, e)| expr_fields(e, paths)),
+        Expr::Object(pairs) => pairs.iter().for_each(|(_, e)| expr_fields(e, refs)),
+    }
+}
+
+/// Variables read as `$name` that nothing in the ruleset ever assigns, as
+/// `(step id, "$name")` pairs (steps of an inline sub-rule graph report
+/// `<graph>/<step>`). Call after `RuleSet::compile()` or `compile_all()`.
+///
+/// In a condition such a variable is not an error at run time: it is missing
+/// and the comparison false, so a typo silently changes the result. The check does not look at the order of
+/// steps, and only reports a name that can never have a value:
+///
+/// - Assigned means a `set_variable` action, a decision table output, the
+///   result of a `call_rule_set` or `external_call`, or a sub-rule output.
+/// - The steps and each sub-rule graph are checked on their own, because a
+///   sub-rule starts with its bindings and none of the caller's variables.
+/// - `$name` falls back to an input field of that name (see `Context::get`).
+///   `$data` is external data from the host and never reported. Other names
+///   count when the input schema or a sub-rule binding declares them.
+/// - A name that is tested with `exists($name)` is expected to be missing.
+pub fn undefined_variables(ruleset: &RuleSet) -> Vec<(String, String)> {
+    let mut graphs: Vec<(&String, &SubRuleGraph)> = ruleset.sub_rules.iter().collect();
+    graphs.sort_by_key(|(name, _)| *name);
+
+    let mut found = Vec::new();
+    undefined_in_steps(ruleset, None, &ruleset.steps, &mut found);
+    for (name, graph) in graphs {
+        undefined_in_steps(ruleset, Some(name), &graph.steps, &mut found);
+    }
+    found
+}
+
+fn undefined_in_steps(
+    ruleset: &RuleSet,
+    graph: Option<&str>,
+    steps: &FastMap<String, Step>,
+    found: &mut Vec<(String, String)>,
+) {
+    let mut known: HashSet<&str> = HashSet::from(["data"]);
+    match graph {
+        None => known.extend(
+            ruleset
+                .config
+                .input_schema
+                .iter()
+                .filter_map(|field| field.name.strip_prefix('$')),
+        ),
+        Some(graph) => known.extend(bound_variables(ruleset, graph)),
+    }
+
+    let mut ids: Vec<&String> = steps.keys().collect();
+    ids.sort();
+    let mut reads: Vec<(&String, String)> = Vec::new();
+    let mut tested: HashSet<String> = HashSet::new();
+    for id in ids {
+        let step = &steps[id];
+        assigned_variables(step, &mut known);
+        if tests_unparsed_field(step) {
+            // Its `exists($name)` cannot be read. The parse error is reported
+            // already; the names are checked once it is fixed.
+            return;
+        }
+        let mut refs = Vec::new();
+        step_fields(step, &mut refs);
+        for field in refs {
+            let Some(name) = field.path.strip_prefix('$') else {
+                continue;
+            };
+            let name = name.split('.').next().unwrap_or(name).to_string();
+            if field.exists {
+                tested.insert(name);
+            } else if !name.is_empty() {
+                reads.push((id, name));
+            }
+        }
+    }
+
+    let mut reported = HashSet::new();
+    for (id, name) in reads {
+        if known.contains(name.as_str()) || tested.contains(&name) {
+            continue;
+        }
+        let entry = (step_label(graph, id), format!("${name}"));
+        if reported.insert(entry.clone()) {
+            found.push(entry);
+        }
+    }
+}
+
+/// `$name` fields that callers bind into the input of sub-rule `graph`.
+fn bound_variables<'a>(ruleset: &'a RuleSet, graph: &str) -> Vec<&'a str> {
+    let nested = ruleset.sub_rules.values().flat_map(|g| g.steps.values());
+    let mut names = Vec::new();
+    for step in ruleset.steps.values().chain(nested) {
+        if let StepKind::SubRule {
+            ref_name, bindings, ..
+        } = &step.kind
+        {
+            if ref_name == graph {
+                names.extend(bindings.iter().filter_map(|(f, _)| f.strip_prefix('$')));
+            }
+        }
+    }
+    names
+}
+
+/// Whether the step has a condition that did not parse and may test a field
+/// with `exists`.
+fn tests_unparsed_field(step: &Step) -> bool {
+    let StepKind::Decision { branches, .. } = &step.kind else {
+        return false;
+    };
+    branches
+        .iter()
+        .any(|b| matches!(&b.condition, Condition::ExpressionString(s) if s.contains("exists")))
+}
+
+/// Record every variable name the step can assign in the current context.
+fn assigned_variables<'a>(step: &'a Step, names: &mut HashSet<&'a str>) {
+    fn from_actions<'a>(actions: &'a [Action], names: &mut HashSet<&'a str>) {
+        for action in actions {
+            match &action.kind {
+                ActionKind::SetVariable { name, .. } => {
+                    names.insert(name);
+                }
+                ActionKind::CallRuleSet {
+                    result_variable, ..
+                } => {
+                    names.insert(result_variable);
+                }
+                ActionKind::ExternalCall {
+                    result_variable: Some(name),
+                    ..
+                } => {
+                    names.insert(name);
+                }
+                _ => {}
+            }
+        }
+    }
+    match &step.kind {
+        StepKind::Decision { branches, .. } => {
+            for branch in branches {
+                from_actions(&branch.actions, names);
+            }
+        }
+        StepKind::Action { actions, .. } => from_actions(actions, names),
+        StepKind::Terminal { .. } => {}
+        StepKind::SubRule { outputs, .. } => {
+            names.extend(outputs.iter().map(|(parent_var, _)| parent_var.as_str()));
+        }
+        StepKind::DecisionTable(table) => names.extend(table.outputs.iter().map(String::as_str)),
     }
 }
 
@@ -472,5 +634,96 @@ mod tests {
 
         ruleset.config.input_schema.clear();
         assert!(undeclared_fields(&ruleset).is_empty());
+    }
+
+    #[test]
+    fn undefined_variables_reports_only_names_no_step_assigns() {
+        let mut ruleset = RuleSet::from_json(
+            r#"{
+              "config": {"name": "t", "version": "1", "entry_step": "d"},
+              "steps": {
+                "d": {"id": "d", "name": "d", "type": "decision", "branches": [
+                  {"condition": "$known > 0 && $unknown_typo > 0 && $data.limits.max > 0", "next_step": "a"},
+                  {"condition": "$table_out > 1", "next_step": "t"}
+                ], "default_next": "t"},
+                "a": {"id": "a", "name": "a", "type": "action",
+                  "actions": [{"action": "set_variable", "name": "known", "value": "1"}],
+                  "next_step": "tbl"},
+                "tbl": {"id": "tbl", "name": "tbl", "type": "decision_table",
+                  "inputs": ["x"], "outputs": ["table_out"],
+                  "rules": [{"when": ["*"], "then": [1]}], "default": [0], "next_step": "t"},
+                "t": {"id": "t", "name": "t", "type": "terminal", "result": {"code": "OK"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        ruleset.compile().unwrap();
+        assert_eq!(
+            undefined_variables(&ruleset),
+            vec![("d".to_string(), "$unknown_typo".to_string())]
+        );
+    }
+
+    #[test]
+    fn undefined_variables_knows_every_way_to_get_a_value() {
+        let mut ruleset = RuleSet::from_json(
+            r#"{
+              "config": {"name": "t", "version": "1", "entry_step": "calls",
+                "input_schema": [{"name": "$region", "type": "string"}]},
+              "steps": {
+                "calls": {"id": "calls", "name": "calls", "type": "action", "actions": [
+                  {"action": "call_rule_set", "ruleset_name": "rate", "result_variable": "rate"},
+                  {"action": "external_call", "service": "crm", "method": "get", "params": [], "result_variable": "crm"}
+                ], "next_step": "sub"},
+                "sub": {"id": "sub", "name": "sub", "type": "sub_rule", "ref_name": "fee",
+                  "bindings": [["amount", "amount"], ["$plan", "plan"]],
+                  "outputs": [["fee", "total"]], "next_step": "d"},
+                "d": {"id": "d", "name": "d", "type": "decision", "branches": [
+                  {"condition": "$rate.output.price > 0 && $crm.payload.vip && $fee > 0", "next_step": "t",
+                   "actions": [{"action": "set_variable", "name": "from_branch", "value": "1"}]},
+                  {"condition": "$region == \"eu\" && $data.limits.max > 0", "next_step": "t"},
+                  {"condition": "exists($promo) && $promo.rate > 0", "next_step": "t"}
+                ], "default_next": "t"},
+                "t": {"id": "t", "name": "t", "type": "terminal", "result": {"code": "OK",
+                  "output": [["x", "$from_branch"], ["y", "coalesce($typo, 0)"]]}}
+              },
+              "sub_rules": {"fee": {"entry_step": "a", "steps": {
+                "a": {"id": "a", "name": "a", "type": "action", "actions": [
+                  {"action": "set_variable", "name": "base", "value": "$plan.price + $rate.output.price"},
+                  {"action": "set_variable", "name": "total", "value": "$base * amount"}
+                ], "next_step": "e"},
+                "e": {"id": "e", "name": "e", "type": "terminal", "result": {"code": "OK"}}
+              }}}
+            }"#,
+        )
+        .unwrap();
+        ruleset.compile().unwrap();
+        assert_eq!(
+            undefined_variables(&ruleset),
+            vec![
+                ("t".to_string(), "$typo".to_string()),
+                // Set by the caller, which a sub-rule cannot see.
+                ("fee/a".to_string(), "$rate".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn undefined_variables_waits_for_an_unparsed_exists() {
+        let mut ruleset = RuleSet::from_json(
+            r#"{
+              "config": {"name": "t", "version": "1", "entry_step": "d"},
+              "steps": {
+                "d": {"id": "d", "name": "d", "type": "decision", "branches": [
+                  {"condition": "exists($promo) &&", "next_step": "t"},
+                  {"condition": "$promo > 1", "next_step": "t"}
+                ], "default_next": "t"},
+                "t": {"id": "t", "name": "t", "type": "terminal", "result": {"code": "OK"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(ruleset.compile_all().len(), 1);
+        assert!(undefined_variables(&ruleset).is_empty());
     }
 }

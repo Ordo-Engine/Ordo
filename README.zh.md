@@ -44,7 +44,7 @@ if jev.confidence > 0.85:
 
 折扣、额度、风控阈值也一样，通常是散在几十个文件里的 if/else。Ordo 把这些决策都放进单独的规则文件：
 
-- 规则是 JSON 或 YAML，和代码一起进 git，可以 review，可以 diff。
+- 规则是文本文件，和代码一起进 git，可以用 [Ordo 规则语言](https://docs.ordoengine.com/zh/guide/ordo-language)（`.ordo`）、JSON 或 YAML 来写，可以 review，可以 diff。
 - 表达式语言有边界：没有循环，不能改外部状态。人写的规则和 AI 写的规则都能被校验。
 - 金额用 decimal 精确计算。输入字段先声明类型，传错了在规则执行之前就会被拒绝。
 - 每个规则集带自己的测试。`ordo test` 在本地和 CI 里都能跑，不需要启动服务。
@@ -85,6 +85,8 @@ output:  {
 
 path:    escalation -> intent -> priority -> route -> dispatch -> auto_refund
 ```
+
+这个规则包的规则写在 `.ordo` 文件里，需要 0.10.0 之后的命令行版本。
 
 这是 Jev 的真实回答。客户写的是"搅拌机比视频里吵很多，不确定要不要，我有什么选择？"客户只是在问问题，Jev 却有 0.97 的把握认为这是退款请求，于是规则没经过任何人就退了 129 欧。Jev 读文字很准，但它给的置信度不是概率，TypeSafe 自己也说没有通用的阈值。`trace` 把一次执行走过的每一步都打出来，有人问"为什么没人看就退款了"，可以直接回答，要修也是改一条能测试的规则。规则包里的 `route.mjs` 会帮你调用 Jev，没有 API key 时用录下来的真实答案。
 
@@ -161,6 +163,19 @@ $ ordo impact refund-routing --inputs decisions/decisions-2026-10-13.jsonl \
 | [promo-stacking](examples/rule-packs/promo-stacking) 优惠叠加 | 结账时哪些优惠生效，叠加后最多减多少，最后付多少 |
 | [fraud-scoring](examples/rule-packs/fraud-scoring) 支付风控评分 | 一笔卡支付：放行、加一道验证，或者直接拦截 |
 
+规则包用 [Ordo 规则语言](https://docs.ordoengine.com/zh/guide/ordo-language)写成。下面是 `credit-approval` 里的风险评级表：
+
+```text
+table grade "Risk grade" {
+  hit = first
+
+  | applicant.credit_score | $dti    => grade | decision        | apr     | reason  |
+  | -                      | > 0.50  => "E"   | "REJECTED"      | "0"     | "dti"   |
+  | >= 750                 | <= 0.30 => "A"   | "APPROVED"      | "0.045" | ""      |
+  | >= 700                 | <= 0.40 => "B"   | "APPROVED"      | "0.065" | ""      |
+  ...
+```
+
 规则包就是普通的 Ordo 项目。你们自己写好的规则，也可以用同样的方式分享出去。
 
 ## 在需要做决策的地方执行
@@ -218,7 +233,7 @@ npx @ordo-engine/cli guard init
 | | **Ordo** | OPA | Drools | json-rules-engine |
 |---|---|---|---|---|
 | JIT 编译 | ✅ Cranelift | ❌ | ❌ | ❌ |
-| 编写方式 | 规则文件（JSON/YAML）、流程图和决策表 | Rego 策略代码 | DRL / DMN + Business Central | JSON 规则 DSL |
+| 编写方式 | 规则文件（.ordo/JSON/YAML）、流程图和决策表 | Rego 策略代码 | DRL / DMN + Business Central | JSON 规则 DSL |
 | 内置 Web 工作台 | ✅ Studio | Playground / API | ✅ Business Central | ❌ |
 | 浏览器 / Wasm | ✅ 原生支持 | ✅ Policy-to-Wasm | ❌ | ✅ 浏览器 JS |
 | 部署方式 | 单个二进制或托管平台 | 二进制、sidecar 或服务 | JVM 应用、KIE Server、Business Central | Node/浏览器 JS 库 |

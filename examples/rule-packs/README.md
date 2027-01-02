@@ -11,6 +11,11 @@ rule change plays out with `ordo impact`.
 | [fraud-scoring](./fraud-scoring) | allow, challenge or block a card payment | a scorecard built from a collect table |
 | [jev-routing](./jev-routing) | what to do with a refund request after Jev has read it | Jev probabilities as rule input, confidence bands, `ordo impact` on a model threshold |
 
+The rules are written in the
+[Ordo rule language](https://docs.ordoengine.com/en/guide/ordo-language), in
+`rulesets/<name>.ordo`. They need a CLI newer than 0.10.0. To work with JSON
+instead, run `ordo convert --to json --replace` in the pack.
+
 ## Use one
 
 ```bash

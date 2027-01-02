@@ -1,0 +1,110 @@
+ruleset "refund-routing" {
+  description = "Route a customer refund request after Jev has read the message: auto refund, LLM draft, human review, escalate, or hand to another team."
+  version     = "1.0.0"
+  start       = escalation
+
+  input {
+    jev {
+      intent {
+        choice     : string
+        confidence : number
+      }
+      urgency { score : number }
+      chargeback { noul : number }
+    }
+    order {
+      amount              : decimal
+      days_since_delivery : number
+    }
+    customer { refunds_90d : number = 0 }
+  }
+}
+
+decision escalation "Chargeback or legal threat" {
+  when jev.chargeback.noul >= 0.5 -> escalate
+  else                            -> intent
+}
+
+decision intent "Is it a refund request" {
+  when jev.intent.choice != "refund" && jev.intent.confidence >= 0.6 -> other_team
+  else                                                               -> priority
+}
+
+table priority "Priority" {
+  hit = first
+
+  | jev.urgency.score => priority |
+  | >= 1.5            => "high"   |
+  | else              => "normal" |
+
+  -> route
+}
+
+# 0.85 is where refunds start to go out without anyone reading the message.
+table route "Route by confidence and order" {
+  hit = first
+
+  | jev.intent.choice | jev.intent.confidence | order.amount | order.days_since_delivery | customer.refunds_90d => decision       | reason              |
+  | -                 | -                     | -            | -                         | >= 3                 => "HUMAN_REVIEW" | "repeat_refunds"    |
+  | -                 | -                     | -            | > 30                      | -                    => "HUMAN_REVIEW" | "outside_window"    |
+  | "refund"          | >= 0.85               | <= 200       | -                         | -                    => "AUTO_REFUND"  | ""                  |
+  | "refund"          | >= 0.85               | -            | -                         | -                    => "HUMAN_REVIEW" | "amount"            |
+  | "refund"          | >= 0.6                | -            | -                         | -                    => "LLM_DRAFT"    | "medium_confidence" |
+  | else                                                                                                        => "HUMAN_REVIEW" | "low_confidence"    |
+
+  -> dispatch
+}
+
+decision dispatch "Dispatch" {
+  when $decision == "AUTO_REFUND" -> auto_refund
+  when $decision == "LLM_DRAFT"   -> llm_draft
+  else                            -> human_review
+}
+
+result auto_refund "Auto refund" {
+  code    = "AUTO_REFUND"
+  message = "Refund issued without review"
+  output {
+    amount         = order.amount
+    priority       = $priority
+    jev_confidence = jev.intent.confidence
+  }
+}
+
+result llm_draft "LLM draft" {
+  code    = "LLM_DRAFT"
+  message = "An LLM drafts the reply, an agent approves it"
+  output {
+    reason         = $reason
+    priority       = $priority
+    jev_confidence = jev.intent.confidence
+  }
+}
+
+result human_review "Human review" {
+  code    = "HUMAN_REVIEW"
+  message = "A support agent decides"
+  output {
+    reason         = $reason
+    priority       = $priority
+    jev_confidence = jev.intent.confidence
+  }
+}
+
+result escalate "Escalate" {
+  code    = "ESCALATE"
+  message = "Chargeback or legal threat, send to a senior agent"
+  output {
+    priority       = "high"
+    jev_chargeback = jev.chargeback.noul
+  }
+}
+
+result other_team "Other team" {
+  code    = "ROUTE_TEAM"
+  message = "Not a refund request"
+  output {
+    team           = jev.intent.choice
+    jev_confidence = jev.intent.confidence
+  }
+}

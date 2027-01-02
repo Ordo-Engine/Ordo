@@ -46,7 +46,8 @@ ordo trace credit-approval --input '{"applicant":{"age":35,"credit_score":780,"m
 ## Change a threshold, see what moves
 
 Say risk wants grade A to accept a DTI up to 35% instead of 30%. Change
-`"<= 0.30"` to `"<= 0.35"` in the grade table, then:
+`<= 0.30` to `<= 0.35` in the `grade` table of
+`rulesets/credit-approval.ordo`, then:
 
 ```
 $ ordo impact credit-approval

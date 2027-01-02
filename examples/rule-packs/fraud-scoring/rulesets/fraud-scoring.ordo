@@ -1,0 +1,82 @@
+ruleset "fraud-scoring" {
+  description = "Card payment risk: add up risk signals into a score, then allow, challenge, or block."
+  version     = "1.0.0"
+  start       = blocklist
+
+  input {
+    amount           : decimal
+    account_age_days : number
+    txn_count_1h     : number  = 0
+    ip_country       : string
+    card_country     : string
+    new_device       : boolean = false
+    on_blocklist     : boolean = false
+  }
+}
+
+decision blocklist "Blocklist" {
+  when on_blocklist -> block_listed
+  else              -> signals
+}
+
+table signals "Risk signals" {
+  hit = collect
+
+  | amount                               | account_age_days | txn_count_1h | new_device | ip_country == card_country => signal             | points |
+  | >= 5000                              | -                | -            | -          | -                          => "large_amount"     | 30     |
+  | when amount >= 1000 && amount < 5000 | -                | -            | -          | -                          => "medium_amount"    | 10     |
+  | -                                    | < 7              | -            | -          | -                          => "new_account"      | 25     |
+  | -                                    | 7..29            | -            | -          | -                          => "young_account"    | 10     |
+  | -                                    | -                | >= 5         | -          | -                          => "velocity"         | 20     |
+  | -                                    | -                | -            | true       | -                          => "new_device"       | 15     |
+  | -                                    | -                | -            | -          | false                      => "country_mismatch" | 20     |
+
+  -> score
+}
+
+action score "Score" {
+  score = sum($points)
+  -> band
+}
+
+decision band "Risk band" {
+  when $score >= 70 -> block
+  when $score >= 40 -> challenge
+  else              -> allow
+}
+
+result allow "Allow" {
+  code    = "ALLOW"
+  message = "Low risk"
+  output {
+    score   = $score
+    signals = $signal
+  }
+}
+
+result challenge "Challenge" {
+  code    = "CHALLENGE"
+  message = "Ask for 3-D Secure or OTP"
+  output {
+    score   = $score
+    signals = $signal
+  }
+}
+
+result block "Block" {
+  code    = "BLOCK"
+  message = "High risk"
+  output {
+    score   = $score
+    signals = $signal
+  }
+}
+
+result block_listed "Block: blocklist" {
+  code    = "BLOCK"
+  message = "Card or account is on the blocklist"
+  output {
+    score   = 100
+    signals = ["blocklist"]
+  }
+}

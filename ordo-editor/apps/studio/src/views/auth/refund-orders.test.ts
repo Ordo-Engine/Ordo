@@ -3,11 +3,21 @@ import { expect, it } from 'vitest';
 import { decide, ORDERS, type Order } from './refund-orders';
 
 const pack = new URL(
-  '../../../../../../examples/rule-packs/jev-routing/rulesets/refund-routing.json',
+  '../../../../../../examples/rule-packs/jev-routing/rulesets/refund-routing.ordo',
   import.meta.url
 );
-const { steps } = JSON.parse(readFileSync(pack, 'utf8'));
-const route = steps.find((step: { id: string }) => step.id === 'route');
+
+/** The `route` table: `| input | … => output | … |`, the first line is the header. */
+const [header, ...rows] = readFileSync(pack, 'utf8')
+  .split(/^table route /m)[1]
+  .split(/^}/m)[0]
+  .split('\n')
+  .filter((line) => line.trim().startsWith('|'))
+  .map((line) => {
+    const cells = (side: string) => side.split('|').map((cell) => cell.trim().replaceAll('"', ''));
+    const [input, output] = line.trim().slice(1, -1).split('=>');
+    return { when: cells(input), then: cells(output) };
+  });
 
 function matches(cell: string, value: string | number) {
   const [, op, limit] = /^(>=|<=|>|<)? ?(.+)$/.exec(cell)!;
@@ -21,14 +31,14 @@ function matches(cell: string, value: string | number) {
 /** What the rule pack itself says about a request that clearly asks for a refund. */
 function packDecides({ amount, days, refunds }: Order): string {
   const input = ['refund', 0.97, amount, days, refunds];
-  const rule = route.rules.find((r: { when: string[] }) =>
-    r.when.every((cell, i) => matches(cell, input[i]))
+  const row = rows.find(
+    ({ when }) => when[0] === 'else' || when.every((cell, i) => matches(cell, input[i]))
   );
-  return (rule?.then ?? route.default)[0];
+  return row!.then[0];
 }
 
 it('sorts orders as the rule pack does', () => {
-  expect(route.inputs.slice(2)).toEqual([
+  expect(header.when.slice(2)).toEqual([
     'order.amount',
     'order.days_since_delivery',
     'customer.refunds_90d',

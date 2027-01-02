@@ -9,6 +9,8 @@
 | [fraud-scoring](./fraud-scoring) | 一笔卡支付：放行、加验证或拦截 | 用 collect 决策表做评分卡 |
 | [jev-routing](./jev-routing) | Jev 读完退款请求之后怎么处理 | 把 Jev 的概率当规则输入、按置信度分流、用 `ordo impact` 看模型阈值改动 |
 
+规则用 [Ordo 规则语言](https://docs.ordoengine.com/zh/guide/ordo-language)写在 `rulesets/<名字>.ordo` 里，需要 0.10.0 之后的命令行版本。想用 JSON 的话，在规则包里运行 `ordo convert --to json --replace`。
+
 ## 怎么用
 
 ```bash

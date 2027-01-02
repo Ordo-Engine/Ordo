@@ -1,0 +1,112 @@
+ruleset "credit-approval" {
+  description = "Personal loan pre-approval: hard rules, debt-to-income, risk grade, amount cap."
+  version     = "1.0.0"
+  start       = hard_rules
+
+  input {
+    applicant {
+      age            : number
+      credit_score   : number
+      monthly_income : decimal
+      monthly_debt   : decimal = 0
+    }
+    loan {
+      amount      : decimal
+      term_months : number
+    }
+  }
+}
+
+decision hard_rules "Hard rules" {
+  when applicant.age < 18            -> reject_age
+  when applicant.credit_score < 550  -> reject_score
+  when applicant.monthly_income <= 0 -> reject_income
+  else                               -> affordability
+}
+
+action affordability "Monthly payment and DTI" {
+  monthly_payment = round(loan.amount / loan.term_months, 2)
+  dti             = round((applicant.monthly_debt + $monthly_payment) / applicant.monthly_income, 4)
+  -> grade
+}
+
+# The first matching row counts: above a DTI of 50% no score helps.
+table grade "Risk grade" {
+  hit = first
+
+  | applicant.credit_score | $dti    => grade | decision        | apr     | reason  |
+  | -                      | > 0.50  => "E"   | "REJECTED"      | "0"     | "dti"   |
+  | >= 750                 | <= 0.30 => "A"   | "APPROVED"      | "0.045" | ""      |
+  | >= 700                 | <= 0.40 => "B"   | "APPROVED"      | "0.065" | ""      |
+  | >= 650                 | -       => "C"   | "MANUAL_REVIEW" | "0.089" | "grade" |
+  | >= 600                 | -       => "D"   | "MANUAL_REVIEW" | "0.119" | "grade" |
+  | else                             => "E"   | "REJECTED"      | "0"     | "grade" |
+
+  -> route
+}
+
+decision route "Route" {
+  when $decision == "REJECTED"                                                -> reject_grade
+  when $decision == "APPROVED" && loan.amount > applicant.monthly_income * 10 -> manual_cap
+  when $decision == "APPROVED"                                                -> approve
+  else                                                                        -> manual
+}
+
+result approve "Approve" {
+  code    = "APPROVED"
+  message = "Auto approved"
+  output {
+    grade           = $grade
+    apr             = decimal($apr)
+    monthly_payment = $monthly_payment
+    dti             = $dti
+  }
+}
+
+result manual "Manual review" {
+  code    = "MANUAL_REVIEW"
+  message = "Grade needs an underwriter"
+  output {
+    grade  = $grade
+    reason = $reason
+    dti    = $dti
+  }
+}
+
+result manual_cap "Manual review (amount)" {
+  code    = "MANUAL_REVIEW"
+  message = "Amount above 10x monthly income"
+  output {
+    grade  = $grade
+    reason = "amount_cap"
+    dti    = $dti
+  }
+}
+
+result reject_age "Reject: age" {
+  code    = "REJECTED"
+  message = "Applicant is under 18"
+  output { reason = "age" }
+}
+
+result reject_score "Reject: score" {
+  code    = "REJECTED"
+  message = "Credit score below 550"
+  output { reason = "credit_score" }
+}
+
+result reject_income "Reject: income" {
+  code    = "REJECTED"
+  message = "No verifiable income"
+  output { reason = "income" }
+}
+
+result reject_grade "Reject: grade" {
+  code    = "REJECTED"
+  message = "Risk grade too low"
+  output {
+    grade  = $grade
+    reason = $reason
+    dti    = $dti
+  }
+}

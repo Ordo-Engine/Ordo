@@ -44,7 +44,7 @@ Decision models like [Jev](https://typesafe.ai) are good at reading a customer's
 
 The same goes for discounts, credit limits and risk thresholds, which usually end up as if/else branches spread across dozens of files. Ordo keeps all of these decisions in their own rule files:
 
-- Rules are JSON or YAML, in git next to your code. You can review them and diff them.
+- Rules are text files in git next to your code, in the [Ordo rule language](https://docs.ordoengine.com/en/guide/ordo-language) (`.ordo`), JSON or YAML. You can review them and diff them.
 - The expression language is bounded: no loops, no side effects. Rules written by people and rules written by AI can both be checked.
 - Money is exact decimal. Inputs are declared with types, and bad input is rejected before any rule runs.
 - Every ruleset carries its own tests. `ordo test` runs them locally and in CI, with no server.
@@ -85,6 +85,8 @@ output:  {
 
 path:    escalation -> intent -> priority -> route -> dispatch -> auto_refund
 ```
+
+The pack's rules are in an `.ordo` file, which needs a CLI newer than 0.10.0.
 
 These are real Jev answers. The customer wrote "the blender is louder than the video showed, not sure it is for me, what are my options?" They only asked a question, but Jev was 0.97 sure it was a refund request, so the rules paid out 129 EUR without anyone reading the message. Jev reads text well, but its confidence is not a probability, and TypeSafe says there is no universal threshold. `trace` lists every step a run took, so "why was this refunded without a person looking?" has an answer, and the fix is a rule change you can test. The pack's `route.mjs` asks Jev for you, and uses the recorded answers when no API key is set.
 
@@ -161,6 +163,19 @@ Common business decisions, already written and tested. Copy one and change the n
 | [promo-stacking](examples/rule-packs/promo-stacking) | which promotions apply at checkout, how far they stack, and what the customer pays |
 | [fraud-scoring](examples/rule-packs/fraud-scoring) | allow, challenge or block a card payment |
 
+The packs are written in the [Ordo rule language](https://docs.ordoengine.com/en/guide/ordo-language). This is the risk grade table of `credit-approval`:
+
+```text
+table grade "Risk grade" {
+  hit = first
+
+  | applicant.credit_score | $dti    => grade | decision        | apr     | reason  |
+  | -                      | > 0.50  => "E"   | "REJECTED"      | "0"     | "dti"   |
+  | >= 750                 | <= 0.30 => "A"   | "APPROVED"      | "0.045" | ""      |
+  | >= 700                 | <= 0.40 => "B"   | "APPROVED"      | "0.065" | ""      |
+  ...
+```
+
 A rule pack is a plain Ordo project. Rules your team writes can be shared the same way.
 
 ## Run the rules where the decision is made
@@ -218,7 +233,7 @@ The policy is an Ordo project in `.ordo-guard/`, with tests (`ordo guard test`) 
 | | **Ordo** | OPA | Drools | json-rules-engine |
 |---|---|---|---|---|
 | JIT compilation | ✅ Cranelift | ❌ | ❌ | ❌ |
-| Authoring model | Rule files (JSON/YAML), visual flow and decision table | Rego policy code | DRL / DMN + Business Central | JSON rule DSL |
+| Authoring model | Rule files (.ordo/JSON/YAML), visual flow and decision table | Rego policy code | DRL / DMN + Business Central | JSON rule DSL |
 | Built-in web workbench | ✅ Studio | Playground / APIs | ✅ Business Central | ❌ |
 | Browser / Wasm target | ✅ Native | ✅ Policy-to-Wasm | ❌ | ✅ Browser JS |
 | Deployment | Single binary or hosted platform | Binary, sidecar, or service | JVM app, KIE Server, Business Central | JS library for Node/browser |

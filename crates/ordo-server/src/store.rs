@@ -12,10 +12,11 @@ use crate::wal::{WalManager, WalOpKind};
 use once_cell::sync::Lazy;
 use ordo_core::context::{Value, EXTERNAL_DATA_KEY};
 use ordo_core::prelude::{
-    CapabilityInvoker, ExecutionOptions, ExecutionResult, MetricSink, RuleExecutor, RuleSet,
-    RuleSetResolver, TraceConfig,
+    CapabilityInvoker, CompiledRuleSet, ExecutionOptions, ExecutionResult, MetricSink,
+    RuleExecutor, RuleSet, RuleSetResolver, TraceConfig,
 };
-use ordo_core::signature::{strip_signature, RuleVerifier};
+use ordo_core::signature::{strip_signature, RuleVerifier, SignatureConfig};
+use ordo_studio_format::text::{summary, Document};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -58,6 +59,55 @@ impl FileFormat {
                 _ => None,
             })
     }
+}
+
+/// Endings of rule files. When a rule has several files, the first one of this
+/// list is the one that counts.
+const RULE_EXTENSIONS: [&str; 4] = ["json", "yaml", "yml", "ordo"];
+
+/// Whether `path` is a ruleset in the Ordo rule language. Compiled rulesets end
+/// in `.ordo` too: they are told apart by their header and, as ever, are not
+/// loaded from the rules directory.
+fn is_rule_text(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ordo"))
+        && matches!(CompiledRuleSet::is_compiled_file(path), Ok(false))
+}
+
+/// Whether the store loads this file.
+fn is_rule_file(path: &Path) -> bool {
+    FileFormat::from_path(path).is_some() || is_rule_text(path)
+}
+
+/// Another file of the same rule, next to `path`.
+fn other_file(path: &Path) -> Option<PathBuf> {
+    RULE_EXTENSIONS
+        .iter()
+        .map(|ext| path.with_extension(ext))
+        .find(|other| other != path && other.is_file() && is_rule_file(other))
+}
+
+/// Why an `.ordo` file is not used.
+fn has_other_file(other: &Path) -> io::Error {
+    let other = other.file_name().unwrap_or_default().to_string_lossy();
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!(
+            "not loaded: the same rule is in {other}, which is used. Keep one of the two files"
+        ),
+    )
+}
+
+/// Read a ruleset in the Ordo rule language. Errors name the line.
+fn ruleset_from_text(content: &str) -> Result<RuleSet, String> {
+    let studio = Document::parse(content)
+        .and_then(|document| {
+            let studio = document.to_studio()?;
+            let broken = document.broken_references();
+            broken.is_empty().then_some(studio).ok_or(broken)
+        })
+        .map_err(|diagnostics| summary(&diagnostics))?;
+    RuleSet::try_from(studio).map_err(|e| e.to_string())
 }
 
 /// Validate that a ruleset name or tenant id is safe to use as a single
@@ -524,7 +574,7 @@ impl RuleStore {
 
     /// The files of this rule were replaced or deleted by this process.
     fn clear_reload_errors(&self, tenant_id: &str, name: &str) {
-        for ext in ["json", "yaml", "yml"] {
+        for ext in RULE_EXTENSIONS {
             let source = self.make_key(tenant_id, &format!("{name}.{ext}"));
             self.reload_errors.clear(RULE, &source);
         }
@@ -536,9 +586,10 @@ impl RuleStore {
         let Some(dir) = self.tenant_rules_dir(tenant_id) else {
             return true; // No persistence configured
         };
-        let mut files = ["json", "yaml", "yml"]
+        let mut files = RULE_EXTENSIONS
             .into_iter()
-            .map(|ext| format!("{name}.{ext}"));
+            .map(|ext| format!("{name}.{ext}"))
+            .filter(|file| !file.ends_with(".ordo") || is_rule_text(&dir.join(file)));
         let broken = self.reload_errors.list();
         // The first one is the one that gets loaded.
         files
@@ -564,10 +615,11 @@ impl RuleStore {
 
     /// Load all rules from the configured directory
     ///
-    /// This scans the rules directory and loads all .json, .yaml, .yml files.
-    /// If multiple files exist for the same rule name (different formats),
-    /// JSON takes priority. A file that does not load is skipped, logged and
-    /// kept in `reload_errors`.
+    /// This scans the rules directory and loads all .json, .yaml, .yml files and
+    /// the .ordo files that hold text. If multiple files exist for the same rule
+    /// name (different formats), JSON takes priority, and an .ordo file next to
+    /// another one is an error. A file that does not load is skipped, logged
+    /// and kept in `reload_errors`.
     pub fn load_from_dir(&mut self) -> io::Result<usize> {
         let mut broken = Vec::new();
         let result = self.scan_rules_dir(&mut broken);
@@ -616,7 +668,7 @@ impl RuleStore {
             let entries: Vec<_> = fs::read_dir(&tenant_dir)?
                 .filter_map(|e| e.ok())
                 .filter(|e| e.path().is_file())
-                .filter(|e| FileFormat::from_path(&e.path()).is_some())
+                .filter(|e| is_rule_file(&e.path()))
                 .collect();
 
             let mut entries: Vec<_> = entries.into_iter().map(|e| e.path()).collect();
@@ -636,7 +688,8 @@ impl RuleStore {
                 }
 
                 let key = self.make_key(&tenant_id, &file_stem);
-                if seen_names.contains_key(&key) {
+                // An .ordo file is not skipped here but reported below.
+                if seen_names.contains_key(&key) && !is_rule_text(&path) {
                     debug!(
                         "Skipping {:?} (already loaded from {:?})",
                         path,
@@ -645,7 +698,7 @@ impl RuleStore {
                     continue;
                 }
 
-                match self.load_ruleset_file(&path) {
+                match self.load_current_file(&path) {
                     Ok(mut ruleset) => {
                         let name = ruleset.config.name.clone();
                         if name != file_stem {
@@ -747,7 +800,7 @@ impl RuleStore {
             };
             for entry in entries.filter_map(|e| e.ok()) {
                 let path = entry.path();
-                if !path.is_file() || FileFormat::from_path(&path).is_none() {
+                if !path.is_file() || !is_rule_file(&path) {
                     continue;
                 }
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
@@ -845,59 +898,62 @@ impl RuleStore {
         keys
     }
 
+    /// Load the file of a rule, as opposed to one of its old versions. An .ordo
+    /// file is refused while the rule has another file: that one would count
+    /// after a restart.
+    fn load_current_file(&self, path: &Path) -> io::Result<RuleSet> {
+        match other_file(path) {
+            Some(other) if is_rule_text(path) => Err(has_other_file(&other)),
+            _ => self.load_ruleset_file(path),
+        }
+    }
+
+    /// `path` now holds a rule. Report an .ordo file this leaves unused.
+    fn report_unused_text(&self, path: &Path) {
+        let text = path.with_extension("ordo");
+        if text != path && is_rule_text(&text) {
+            let error = has_other_file(path);
+            warn!("{:?}: {}", text, error);
+            let source = self.reload_source(&text);
+            self.reload_errors.record(RULE, &source, error);
+        }
+    }
+
+    /// Check the signature of a local rule file, or that it may go without.
+    fn verify_local(
+        &self,
+        value: &serde_json::Value,
+        signature: Option<&SignatureConfig>,
+    ) -> io::Result<()> {
+        let Some(verifier) = &self.signature_verifier else {
+            return Ok(());
+        };
+        if signature.is_none() && self.allow_unsigned_local {
+            return Ok(());
+        }
+        verifier.verify_json_value(value, signature).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Signature verification failed: {}", e),
+            )
+        })
+    }
+
     /// Load a single ruleset from a file
-    ///
-    /// When signature verification is not needed, deserializes directly to RuleSet
-    /// (skipping the intermediate serde_json::Value step) for better performance.
     fn load_ruleset_file(&self, path: &Path) -> io::Result<RuleSet> {
-        let format = FileFormat::from_path(path)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Unknown file format"))?;
-
-        let content = fs::read_to_string(path)?;
-
-        let needs_signature_check = self.signature_verifier.is_some();
-
-        let mut ruleset: RuleSet = if needs_signature_check {
-            // Signature verification requires intermediate serde_json::Value
-            let mut json_value: serde_json::Value = match format {
-                FileFormat::Json => serde_json::from_str(&content)
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-                FileFormat::Yaml => serde_yaml::from_str(&content)
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-            };
-
-            let signature = strip_signature(&mut json_value)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-
-            if let Some(verifier) = &self.signature_verifier {
-                let should_verify = signature.is_some() || !self.allow_unsigned_local;
-                if should_verify {
-                    verifier
-                        .verify_json_value(&json_value, signature.as_ref())
-                        .map_err(|e| {
-                            io::Error::new(
-                                io::ErrorKind::InvalidData,
-                                format!("Signature verification failed: {}", e),
-                            )
-                        })?;
-                }
-            }
-
-            ruleset_from_json(json_value)
+        let mut ruleset = if is_rule_text(path) {
+            // Text cannot hold a signature, so it is an unsigned file. Where
+            // those are refused, it is refused before it is read.
+            self.verify_local(&serde_json::Value::Null, None)
+                .map_err(|e| {
+                    let hint =
+                        "rule text cannot hold a signature: convert it to JSON and sign that";
+                    io::Error::new(e.kind(), format!("{e}; {hint}"))
+                })?;
+            ruleset_from_text(&fs::read_to_string(path)?)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
         } else {
-            // Fast path: deserialize directly to RuleSet (no intermediate Value).
-            // A Studio-format file fails here and is converted instead.
-            let direct = match format {
-                FileFormat::Json => serde_json::from_str(&content).map_err(|e| e.to_string()),
-                FileFormat::Yaml => serde_yaml::from_str(&content).map_err(|e| e.to_string()),
-            };
-            match direct {
-                Ok(ruleset) => ruleset,
-                Err(err) => studio_from_text(&content, format)
-                    .unwrap_or(Err(err))
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-            }
+            self.read_json_or_yaml(path)?
         };
 
         // Validate the loaded ruleset
@@ -917,6 +973,47 @@ impl RuleStore {
         })?;
 
         Ok(ruleset)
+    }
+
+    /// When signature verification is not needed, deserializes directly to RuleSet
+    /// (skipping the intermediate serde_json::Value step) for better performance.
+    fn read_json_or_yaml(&self, path: &Path) -> io::Result<RuleSet> {
+        let format = FileFormat::from_path(path)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Unknown file format"))?;
+
+        let content = fs::read_to_string(path)?;
+
+        let needs_signature_check = self.signature_verifier.is_some();
+
+        if needs_signature_check {
+            // Signature verification requires intermediate serde_json::Value
+            let mut json_value: serde_json::Value = match format {
+                FileFormat::Json => serde_json::from_str(&content)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+                FileFormat::Yaml => serde_yaml::from_str(&content)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+            };
+
+            let signature = strip_signature(&mut json_value)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+
+            self.verify_local(&json_value, signature.as_ref())?;
+
+            ruleset_from_json(json_value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        } else {
+            // Fast path: deserialize directly to RuleSet (no intermediate Value).
+            // A Studio-format file fails here and is converted instead.
+            let direct = match format {
+                FileFormat::Json => serde_json::from_str(&content).map_err(|e| e.to_string()),
+                FileFormat::Yaml => serde_yaml::from_str(&content).map_err(|e| e.to_string()),
+            };
+            match direct {
+                Ok(ruleset) => Ok(ruleset),
+                Err(err) => studio_from_text(&content, format)
+                    .unwrap_or(Err(err))
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+            }
+        }
     }
 
     /// Persist a ruleset to disk
@@ -973,6 +1070,7 @@ impl RuleStore {
         }
 
         self.clear_reload_errors(tenant_id, name);
+        self.report_unused_text(&path);
         debug!("Persisted rule '{}' to {:?}", name, path);
         Ok(())
     }
@@ -1000,14 +1098,21 @@ impl RuleStore {
             }
         }
 
-        // Also try .yml extension
+        // Also try .yml, and .ordo unless it is a compiled file
         let yml_path = rules_dir.join(format!("{}.yml", name));
-        if yml_path.exists() {
-            fs::remove_file(&yml_path)?;
-            if let Some(ref rw) = self.recent_writes {
-                rw.record_delete(yml_path.clone());
+        let text_path = rules_dir.join(format!("{}.ordo", name));
+        let text_exists = is_rule_text(&text_path);
+        for (path, exists) in [
+            (yml_path.clone(), yml_path.exists()),
+            (text_path, text_exists),
+        ] {
+            if exists {
+                fs::remove_file(&path)?;
+                if let Some(ref rw) = self.recent_writes {
+                    rw.record_delete(path.clone());
+                }
+                debug!("Deleted rule file {:?}", path);
             }
-            debug!("Deleted rule file {:?}", yml_path);
         }
         self.clear_reload_errors(tenant_id, name);
 
@@ -1099,10 +1204,14 @@ impl RuleStore {
                     return self.backup_file(tenant_id, &path, name);
                 }
             }
-            // Also try .yml
+            // Also try .yml and .ordo
             let yml_path = rules_dir.join(format!("{}.yml", name));
             if yml_path.exists() {
                 return self.backup_file(tenant_id, &yml_path, name);
+            }
+            let text_path = rules_dir.join(format!("{}.ordo", name));
+            if is_rule_text(&text_path) {
+                return self.backup_file(tenant_id, &text_path, name);
             }
             return Ok(()); // No current file to backup
         }
@@ -1781,10 +1890,13 @@ impl RuleStore {
     /// replaces the in-memory entry. Ongoing executions holding the old `Arc`
     /// are unaffected.
     pub fn reload_file(&mut self, path: &Path) -> io::Result<()> {
-        let format = match FileFormat::from_path(path) {
-            Some(f) => f,
-            None => return Ok(()),
-        };
+        if !is_rule_file(path) {
+            // An .ordo file that was text may hold a compiled ruleset now.
+            return match path.extension() {
+                Some(ext) if ext == "ordo" => self.remove_by_path(path),
+                _ => Ok(()),
+            };
+        }
 
         let file_stem = path
             .file_stem()
@@ -1801,12 +1913,10 @@ impl RuleStore {
             return Ok(());
         }
 
-        let _format = format; // used above for validation
-
         let tenant_id = self.tenant_id_from_path(path);
 
         let source = self.reload_source(path);
-        let mut ruleset = match self.load_ruleset_file(path) {
+        let mut ruleset = match self.load_current_file(path) {
             Ok(ruleset) => ruleset,
             Err(e) => {
                 self.reload_errors.record(RULE, &source, &e);
@@ -1814,6 +1924,7 @@ impl RuleStore {
             }
         };
         self.reload_errors.clear(RULE, &source);
+        self.report_unused_text(path);
         ruleset.config.tenant_id = Some(tenant_id.clone());
 
         let key = self.make_key(&tenant_id, &file_stem);
@@ -1830,6 +1941,9 @@ impl RuleStore {
     /// Remove a rule whose backing file was deleted.
     ///
     /// Derives the rule key from the file path and removes the in-memory entry.
+    /// If the rule has another file, that one is loaded instead: renaming
+    /// `fees.json` to `fees.ordo` must not stop the rule, in whichever order
+    /// the two changes are seen.
     pub fn remove_by_path(&mut self, path: &Path) -> io::Result<()> {
         let file_stem = match path.file_stem().and_then(|s| s.to_str()) {
             Some(s) => s.to_string(),
@@ -1841,6 +1955,9 @@ impl RuleStore {
         }
 
         self.reload_errors.clear(RULE, &self.reload_source(path));
+        if let Some(other) = other_file(path) {
+            return self.reload_file(&other);
+        }
 
         let tenant_id = self.tenant_id_from_path(path);
         let key = self.make_key(&tenant_id, &file_stem);
@@ -2769,6 +2886,236 @@ steps:
         assert!(!store.is_data_file(&dir.join("acme/fees.json")));
         // Rules of a tenant that is called "data"
         assert!(!store.is_data_file(&dir.join("data/fees.json")));
+    }
+
+    // ==================== Rule Text (.ordo) Tests ====================
+
+    fn rule_text(name: &str, code: &str) -> String {
+        format!(
+            "ruleset \"{name}\" {{\n  start = end\n}}\n\nresult end {{\n  code = \"{code}\"\n}}\n"
+        )
+    }
+
+    /// The code a rule returns, `None` if it is not loaded.
+    fn code(store: &RuleStore, name: &str) -> Option<String> {
+        let input = serde_json::from_str("{}").unwrap();
+        let run = store.executor().execute(&*store.get(name)?, input);
+        Some(run.unwrap().code)
+    }
+
+    fn compiled(name: &str) -> Vec<u8> {
+        use ordo_core::prelude::RuleSetCompiler;
+        let compiled = RuleSetCompiler::compile(&create_test_ruleset(name));
+        compiled.unwrap().serialize()
+    }
+
+    #[test]
+    fn rule_text_is_loaded_reloaded_and_removed() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("fees.ordo");
+        fs::write(&path, rule_text("fees", "A")).unwrap();
+        fs::write(
+            dir.path().join("other.json"),
+            create_test_ruleset("other").to_json().unwrap(),
+        )
+        .unwrap();
+        let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        assert_eq!(store.load_from_dir().unwrap(), 2);
+        assert_eq!(code(&store, "fees").as_deref(), Some("A"));
+
+        fs::write(&path, rule_text("fees", "B")).unwrap();
+        store.reload_file(&path).unwrap();
+        assert_eq!(code(&store, "fees").as_deref(), Some("B"));
+
+        // A broken edit keeps the running rule and names the line.
+        fs::write(
+            &path,
+            rule_text("fees", "C").replace("start = end", "start = edn"),
+        )
+        .unwrap();
+        let error = store.reload_file(&path).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "line 2, column 11: there is no step called `edn`: did you mean `end`?"
+        );
+        assert_eq!(broken_sources(&store), ["fees.ordo"]);
+        assert_eq!(code(&store, "fees").as_deref(), Some("B"));
+
+        fs::remove_file(&path).unwrap();
+        store.sync_from_dir().unwrap();
+        assert!(store.get("fees").is_none() && broken_sources(&store).is_empty());
+    }
+
+    #[test]
+    fn rule_text_next_to_another_file_is_reported_not_used() {
+        let dir = TempDir::new().unwrap();
+        let (json, text) = (dir.path().join("fees.json"), dir.path().join("fees.ordo"));
+        fs::write(&json, create_test_ruleset("fees").to_json().unwrap()).unwrap();
+        fs::write(&text, rule_text("fees", "TEXT")).unwrap();
+        let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        let in_json = code(
+            &{
+                store.load_from_dir().unwrap();
+                store
+            },
+            "fees",
+        );
+        assert_ne!(in_json.as_deref(), Some("TEXT"));
+
+        let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        assert_eq!(store.load_from_dir().unwrap(), 1);
+        assert_eq!(broken_sources(&store), ["fees.ordo"]);
+        // An edit to it does not take over either: a restart would undo that.
+        let error = store.reload_file(&text).unwrap_err().to_string();
+        assert!(
+            error.contains("the same rule is in fees.json, which is used"),
+            "{error}"
+        );
+        assert_eq!(code(&store, "fees"), in_json);
+
+        // Not even when the file that counts is broken.
+        fs::write(&json, "{").unwrap();
+        let mut restarted = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        assert_eq!(restarted.load_from_dir().unwrap(), 0);
+        assert_eq!(broken_sources(&restarted), ["fees.json", "fees.ordo"]);
+
+        // With the JSON gone, the text is the rule.
+        fs::remove_file(&json).unwrap();
+        store.remove_by_path(&json).unwrap();
+        assert_eq!(code(&store, "fees").as_deref(), Some("TEXT"));
+        assert!(broken_sources(&store).is_empty());
+    }
+
+    #[test]
+    fn renaming_json_to_text_never_stops_the_rule() {
+        for json_first in [true, false] {
+            let dir = TempDir::new().unwrap();
+            let (json, text) = (dir.path().join("fees.json"), dir.path().join("fees.ordo"));
+            fs::write(&json, create_test_ruleset("fees").to_json().unwrap()).unwrap();
+            let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+            store.load_from_dir().unwrap();
+
+            // The watcher sees both changes at once and in no order.
+            fs::write(&text, rule_text("fees", "TEXT")).unwrap();
+            fs::remove_file(&json).unwrap();
+            if json_first {
+                store.remove_by_path(&json).unwrap();
+            }
+            store.reload_file(&text).unwrap();
+            if !json_first {
+                store.remove_by_path(&json).unwrap();
+            }
+            assert_eq!(code(&store, "fees").as_deref(), Some("TEXT"));
+        }
+    }
+
+    #[test]
+    fn an_api_write_keeps_the_text_as_a_version_and_says_it_is_unused() {
+        let dir = TempDir::new().unwrap();
+        let text = dir.path().join("fees.ordo");
+        fs::write(&text, rule_text("fees", "TEXT")).unwrap();
+        let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        store.load_from_dir().unwrap();
+
+        store.put(create_test_ruleset("fees")).unwrap();
+        assert!(dir.path().join("fees.json").is_file() && text.is_file());
+        assert_eq!(broken_sources(&store), ["fees.ordo"]);
+        let old = store.get_version("fees", 1).unwrap().unwrap();
+        assert_eq!(old.steps.len(), 1);
+        assert!(dir.path().join("fees.v1.ordo").is_file());
+
+        store.rollback_to_version("fees", 1).unwrap().unwrap();
+        assert_eq!(code(&store, "fees").as_deref(), Some("TEXT"));
+
+        // A deleted rule does not come back from its text.
+        assert!(store.delete("fees").unwrap());
+        assert!(!text.exists());
+        let mut restarted = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        assert_eq!(restarted.load_from_dir().unwrap(), 0);
+    }
+
+    #[test]
+    fn compiled_files_in_the_rules_directory_are_left_alone() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("fees.ordo");
+        fs::write(&path, compiled("fees")).unwrap();
+        fs::write(dir.path().join("only.ordo"), compiled("only")).unwrap();
+        let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+        assert_eq!(store.load_from_dir().unwrap(), 0);
+        store.put(create_test_ruleset("fees")).unwrap();
+        store.reload_file(&path).unwrap();
+        store.sync_from_dir().unwrap();
+        assert!(store.get("fees").is_some() && broken_sources(&store).is_empty());
+
+        assert!(store.delete("fees").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), compiled("fees"));
+    }
+
+    /// An unsigned text file gets exactly what an unsigned JSON file gets.
+    #[test]
+    fn rule_text_is_an_unsigned_file_for_the_signature_check() {
+        use ordo_core::signature::ed25519::decode_public_key;
+        use ordo_core::signature::{RuleSigner, SIGNATURE_FIELD};
+        let (public_key, private_key) = RuleSigner::generate_keypair();
+        let signer = RuleSigner::from_private_key_base64(&private_key).unwrap();
+
+        let dir = TempDir::new().unwrap();
+        let json = serde_json::to_value(create_test_ruleset("json")).unwrap();
+        fs::write(dir.path().join("json.json"), json.to_string()).unwrap();
+        fs::write(dir.path().join("text.ordo"), rule_text("text", "TEXT")).unwrap();
+        let mut signed = serde_json::to_value(create_test_ruleset("signed")).unwrap();
+        let signature = signer.sign_json_value(&signed, None).unwrap();
+        signed[SIGNATURE_FIELD] = serde_json::to_value(&signature).unwrap();
+        fs::write(dir.path().join("signed.json"), signed.to_string()).unwrap();
+        // The signature of a rule does not rub off on its text, in whatever way
+        // it is pasted in.
+        let pasted = format!(
+            "# {}\n{}",
+            signed[SIGNATURE_FIELD],
+            rule_text("pasted", "P").replace(
+                "  start = end\n",
+                &format!(
+                    "  start = end\n  metadata {{ {SIGNATURE_FIELD} = {:?} }}\n",
+                    signature.signature
+                )
+            )
+        );
+        fs::write(dir.path().join("pasted.ordo"), pasted).unwrap();
+
+        // (--signature-require, --signature-allow-unsigned-local) → unsigned files load
+        for (require, allow_unsigned, loads) in [
+            (true, false, false),
+            (false, false, true),
+            (false, true, true),
+        ] {
+            let verifier =
+                RuleVerifier::new(vec![decode_public_key(&public_key).unwrap()], require);
+            let mut store = RuleStore::new_with_persistence(dir.path().to_path_buf());
+            store.set_signature_verifier(verifier, allow_unsigned);
+            store.load_from_dir().unwrap();
+            assert!(store.get("signed").is_some());
+            for name in ["json", "text", "pasted"] {
+                assert_eq!(
+                    store.get(name).is_some(),
+                    loads,
+                    "{name} {require} {allow_unsigned}"
+                );
+            }
+            if loads {
+                continue;
+            }
+            assert_eq!(
+                broken_sources(&store),
+                ["json.json", "pasted.ordo", "text.ordo"]
+            );
+            let errors = store.reload_errors().list();
+            assert!(errors
+                .iter()
+                .all(|e| e.message.contains("Missing signature")));
+            // Hot reload does not let it in either.
+            assert!(store.reload_file(&dir.path().join("text.ordo")).is_err());
+            assert!(store.get("text").is_none());
+        }
     }
 
     // ==================== Multi-Tenancy Tests ====================

@@ -167,7 +167,7 @@ pub struct ServerConfig {
     /// Rules directory for persistence (optional).
     ///
     /// When specified, rules are:
-    /// - Loaded from this directory on startup (.json, .yaml, .yml files)
+    /// - Loaded from this directory on startup (.json, .yaml, .yml files, and .ordo text)
     /// - Saved to this directory when created/updated via API
     /// - Deleted from this directory when removed via API
     ///

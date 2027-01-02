@@ -91,7 +91,7 @@ ordo-sign --key ./keys/private.key --input rule.json # writes rule.signed.json
 ordo-verify --key ./keys/public.key --input rule.signed.json
 ```
 
-`ordo-sign` adds a `_signature` field to JSON and YAML files, and also signs compiled `.ordo` files. Use `--output` to choose the file name. Keep `private.key` out of the repository.
+`ordo-sign` adds a `_signature` field to JSON and YAML files, and also signs compiled `.ordo` files. [Rule text](./ordo-language) cannot hold a signature: convert it to JSON first. Use `--output` to choose the file name. Keep `private.key` out of the repository.
 
 ```bash
 ordo-server --rules-dir ./rules \

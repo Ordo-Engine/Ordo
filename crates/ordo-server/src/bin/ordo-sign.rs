@@ -26,6 +26,19 @@ enum InputFormat {
     Compiled,
 }
 
+/// Rule text and compiled rulesets share the ending `.ordo`; the header tells.
+fn require_compiled(path: &Path) -> anyhow::Result<()> {
+    if CompiledRuleSet::is_compiled_file(path)? {
+        return Ok(());
+    }
+    Err(anyhow::anyhow!(
+        "{} is not a compiled ruleset. If it is rule text, it cannot hold a signature: \
+         run `ordo convert {} -o <file>.json` and sign the JSON file",
+        path.display(),
+        path.display()
+    ))
+}
+
 fn detect_format(path: &Path) -> anyhow::Result<InputFormat> {
     let ext = path
         .extension()
@@ -35,7 +48,7 @@ fn detect_format(path: &Path) -> anyhow::Result<InputFormat> {
     match ext.as_str() {
         "json" => Ok(InputFormat::Json),
         "yaml" | "yml" => Ok(InputFormat::Yaml),
-        "ordo" => Ok(InputFormat::Compiled),
+        "ordo" => require_compiled(path).map(|()| InputFormat::Compiled),
         _ => Err(anyhow::anyhow!("Unsupported input file type: {}", ext)),
     }
 }

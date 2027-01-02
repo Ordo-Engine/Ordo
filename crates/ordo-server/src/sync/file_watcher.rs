@@ -1,7 +1,8 @@
 //! File-system watcher for live rule reload.
 //!
 //! Uses the `notify` crate to monitor `--rules-dir` for changes.
-//! Debounces events (200 ms) and filters to `.json` / `.yaml` / `.yml` files.
+//! Debounces events (200 ms) and filters to `.json` / `.yaml` / `.yml` / `.ordo`
+//! files.
 //!
 //! Files the engine wrote itself are recognised by their content in
 //! `RecentWrites` and not loaded again (self-write suppression).
@@ -82,7 +83,7 @@ fn content_hash(content: &[u8]) -> u64 {
 /// Determines whether a path is a rule file we should react to.
 fn is_rule_file(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    matches!(ext, "json" | "yaml" | "yml")
+    matches!(ext, "json" | "yaml" | "yml" | "ordo")
 }
 
 /// Returns true if the path looks like the tenant config file.
@@ -316,6 +317,7 @@ mod tests {
         assert!(is_rule_file(Path::new("rules/payment.json")));
         assert!(is_rule_file(Path::new("rules/payment.yaml")));
         assert!(is_rule_file(Path::new("rules/payment.yml")));
+        assert!(is_rule_file(Path::new("rules/payment.ordo")));
         assert!(!is_rule_file(Path::new("rules/payment.txt")));
         assert!(!is_rule_file(Path::new("rules/payment.toml")));
         assert!(!is_rule_file(Path::new("rules/.payment.tmp")));
@@ -401,6 +403,43 @@ mod tests {
             assert!(store.reload_errors().list().is_empty());
             let _ = std::fs::remove_file(&data);
         }
+    }
+
+    #[tokio::test]
+    async fn rule_text_is_reloaded_by_the_running_watcher() {
+        let text = |code: &str| {
+            format!("ruleset \"fees\" {{\n  start = a\n}}\nresult a {{\n  code = \"{code}\"\n}}\n")
+        };
+        let (dir, (store, tenants)) = rules_dir_with(&[]).await;
+        let (stop, stopped) = watch::channel(false);
+        let writes = Arc::new(RecentWrites::new());
+        let root = dir.path().to_path_buf();
+        let watcher = start_file_watcher(root.clone(), store.clone(), tenants, writes, stopped);
+        let watcher = watcher.await;
+        // Written again and again: the first changes may come before the
+        // watcher is ready.
+        for code in ["ONE", "TWO"] {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                std::fs::write(root.join("fees.ordo"), text(code)).unwrap();
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                let running = store.read().await.get("fees");
+                let input = || serde_json::from_str("{}").unwrap();
+                let result = running.map(|r| {
+                    let store = ordo_core::prelude::RuleExecutor::new();
+                    store.execute(&r, input()).unwrap().code
+                });
+                if result.as_deref() == Some(code) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{code} was not loaded: {result:?}"
+                );
+            }
+        }
+        stop.send(true).unwrap();
+        watcher.await.unwrap();
     }
 
     #[tokio::test]

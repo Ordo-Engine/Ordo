@@ -2,6 +2,8 @@
 
 A rule file (a ruleset) is JSON or YAML with two parts: `config` and `steps`. Steps form a graph. Execution starts at `entry_step` and ends at a terminal step.
 
+Rules that people write by hand are easier to read in the [Ordo rule language](./ordo-language). It says the same in `.ordo` files, and `ordo convert` goes from one to the other.
+
 ```json
 {
   "config": {

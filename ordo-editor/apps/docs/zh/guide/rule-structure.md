@@ -2,6 +2,8 @@
 
 一个规则文件（规则集）是 JSON 或 YAML，分两部分：`config` 和 `steps`。步骤组成一张图，从 `entry_step` 开始执行，到终止步骤结束。
 
+手写的规则用 [Ordo 规则语言](./ordo-language)更好读。它用 `.ordo` 文件表达同样的内容，两种写法用 `ordo convert` 互转。
+
 ```json
 {
   "config": {

@@ -6,11 +6,13 @@
 //! and conditions as expression strings or pre-compiled `Expr` ASTs.
 //!
 //! This crate owns all conversion between the two formats so the frontend can
-//! send its natural format and the backend handles the rest.
+//! send its natural format and the backend handles the rest. It also reads and
+//! writes the Ordo rule language ([`text`]), the form people write by hand.
 
 pub mod concepts;
 pub mod convert;
 pub mod convert_reverse;
+pub mod text;
 pub mod types;
 
 pub use concepts::{

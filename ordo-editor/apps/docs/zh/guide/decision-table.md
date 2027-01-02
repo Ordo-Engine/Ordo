@@ -41,6 +41,21 @@ discount:
   next_step: price
 ```
 
+用 [Ordo 规则语言](./ordo-language#table)写：
+
+```ordo
+table discount "折扣" {
+  hit = first
+
+  | customer.tier        | order.amount => discount | reason                  |
+  | "gold"               | >= 1000      => 0.15     | "金卡大单"              |
+  | ["silver", "bronze"] | 100..999     => 0.05     | customer.tier + " 会员" |
+  | else                                => 0        | "无折扣"                |
+
+  -> price
+}
+```
+
 ## 输入单元格
 
 | 单元格                             | 什么时候匹配                       |

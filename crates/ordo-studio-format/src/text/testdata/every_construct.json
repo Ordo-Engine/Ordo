@@ -1,0 +1,141 @@
+{
+  "config": {
+    "name": "loan-check",
+    "version": "2.1.0",
+    "description": "Checks a loan",
+    "tags": ["loan", "风控"],
+    "enableTrace": true,
+    "timeout": 250,
+    "inputSchema": [
+      {
+        "name": "applicant", "type": "object", "required": true, "description": "Who applies",
+        "fields": [
+          { "name": "age", "type": "number", "required": true },
+          { "name": "income", "type": "decimal", "required": true, "description": "Per month, before tax" },
+          { "name": "tier", "type": "string", "defaultValue": "none", "description": "none, silver or gold" },
+          { "name": "region", "type": "string", "required": true, "defaultValue": "KL" },
+          { "name": "nickname", "type": "string" },
+          { "name": "tags", "type": "array", "required": true, "itemType": { "name": "item", "type": "string", "required": true } },
+          { "name": "old_limits", "type": "array", "itemType": { "name": "item", "type": "number" } }
+        ]
+      },
+      { "name": "address", "type": "object" },
+      {
+        "name": "extra", "type": "object", "defaultValue": { "source": "web", "score": -1.5 },
+        "fields": [
+          { "name": "source", "type": "string", "required": true },
+          { "name": "score", "type": "number" }
+        ]
+      },
+      {
+        "name": "lines", "type": "array", "required": true,
+        "itemType": {
+          "name": "item", "type": "object", "required": true,
+          "fields": [
+            { "name": "sku", "type": "string", "required": true },
+            { "name": "qty", "type": "number", "defaultValue": 1 }
+          ]
+        }
+      },
+      { "name": "anything", "type": "any", "required": true },
+      { "name": "vip", "type": "boolean", "defaultValue": false }
+    ],
+    "outputSchema": [{ "name": "limit", "type": "number", "required": true }],
+    "metadata": { "owner": "risk team", "cost code": "A-17" },
+    "requireDefault": true
+  },
+  "startStepId": "hard_rules",
+  "steps": [
+    {
+      "id": "hard_rules", "name": "Hard rules", "type": "decision",
+      "description": "Stops what we never accept",
+      "branches": [
+        { "id": "hard_rules-b0", "label": "Under 18", "condition": "applicant.age < 18", "nextStepId": "reject" },
+        {
+          "id": "hard_rules-b1",
+          "condition": "applicant.income <= 0 || (applicant.tier == \"none\" && !vip) && applicant.age > 99",
+          "nextStepId": "reject"
+        }
+      ],
+      "defaultNextStepId": "grade"
+    },
+    {
+      "id": "grade", "name": "Grade", "type": "decision_table",
+      "hitPolicy": "first",
+      "inputs": ["applicant.tier", "applicant.age", "applicant.income * 12"],
+      "outputs": ["grade", "reason"],
+      "rules": [
+        { "when": ["gold", "18..65", ">= 50000"], "then": ["A", ""] },
+        { "when": [["silver", "bronze"], "-", "!= 0"], "then": ["B", "= concat(\"tier \", applicant.tier)"] },
+        { "when": ["in $tiers", 66, "== $limit"], "then": ["B", null] },
+        { "when": ["not in [\"none\"]", "-5..5", "< 1.50"], "then": [-1, ["a", { "k": true }]] },
+        { "when": ["== \"in stock\"", "= vip && applicant.age > 20", "> 0"], "then": ["= \"=C\"", 0.25] }
+      ],
+      "default": ["D", "no row"],
+      "nextStepId": "points"
+    },
+    {
+      "id": "points", "name": "points", "type": "decision_table",
+      "hitPolicy": "collect", "aggregate": "sum",
+      "inputs": ["applicant.age"], "outputs": ["points"],
+      "rules": [{ "when": ["> 30"], "then": [10] }, { "when": ["> 50"], "then": [20] }],
+      "nextStepId": "score"
+    },
+    {
+      "id": "score", "name": "Score", "type": "action",
+      "assignments": [
+        { "name": "base", "value": "round(applicant.income / 100, 2)" },
+        { "name": "factor", "value": "if vip then 1.2 else 1" },
+        { "name": "odd name", "value": "$base" }
+      ],
+      "externalCalls": [
+        {
+          "type": "GET", "target": "network.http", "resultVariable": "rates", "timeout": 1000,
+          "params": {
+            "url": "\"https://example.com/rates?r=\" + applicant.region",
+            "headers": "{\"x-team\": \"risk\"}"
+          }
+        },
+        { "type": "rule_executed", "target": "audit.logger" }
+      ],
+      "logging": { "message": "\"score done\"", "level": "warn" },
+      "nextStepId": "risk"
+    },
+    {
+      "id": "risk", "name": "Risk", "type": "sub_rule", "refName": "risk_score",
+      "bindings": [
+        { "field": "age", "expr": "applicant.age" },
+        { "field": "base", "expr": "$base + 1" }
+      ],
+      "outputs": [{ "parentVar": "risk", "childVar": "score" }],
+      "returnPolicy": "continue",
+      "nextStepId": "accept"
+    },
+    {
+      "id": "final_check", "name": "final_check", "type": "sub_rule", "refName": "risk_score",
+      "returnPolicy": "propagate_terminal",
+      "nextStepId": ""
+    },
+    {
+      "id": "accept", "name": "Accept", "type": "terminal", "code": "ACCEPTED", "message": "Welcome",
+      "output": [{ "name": "grade", "value": "$grade" }, { "name": "risk", "value": "$risk" }]
+    },
+    { "id": "reject", "name": "reject", "type": "terminal", "code": "REJECTED" }
+  ],
+  "subRules": {
+    "risk_score": {
+      "entryStep": "score",
+      "inputSchema": [{ "name": "age", "type": "number", "required": true }],
+      "outputSchema": [{ "name": "score", "type": "number", "required": true }],
+      "steps": [
+        {
+          "id": "score", "name": "score", "type": "action",
+          "assignments": [{ "name": "score", "value": "if age < 25 then 80 else 20" }],
+          "logging": { "message": "\"scored\"" },
+          "nextStepId": "done"
+        },
+        { "id": "done", "name": "done", "type": "terminal", "code": "DONE" }
+      ]
+    }
+  }
+}

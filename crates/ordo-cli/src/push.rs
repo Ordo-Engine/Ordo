@@ -3,10 +3,12 @@
 use anyhow::{Context, Result};
 use clap::Args;
 use ordo_api_client::{ApiError, Client};
+use ordo_studio_format::text::keep_editor_data;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-use crate::project::Project;
+use crate::project::{Project, RulesetSource};
+use crate::rule_text::comments;
 
 #[derive(Args)]
 pub struct PushArgs {
@@ -32,15 +34,26 @@ pub async fn run(args: PushArgs, json: bool) -> Result<()> {
 
     // 1. Rulesets (optimistic-lock; 0 seq for a new one).
     for name in &names {
-        let studio = project.load_studio(name)?;
-        let body = serde_json::to_value(&studio)?;
+        let source = project.read_ruleset(name)?;
+        let mut body = serde_json::to_value(source.to_studio(name)?)?;
         let seq = match client.get_ruleset(org, proj, name).await {
-            Ok(r) => r.draft_seq,
+            Ok(r) => {
+                if let RulesetSource::Text(_) = &source {
+                    keep_editor_data(&mut body, &r.draft);
+                }
+                r.draft_seq
+            }
             Err(ApiError::Http { status: 404, .. }) => 0,
             Err(e) => return Err(anyhow::anyhow!("{e}")),
         };
         let status = match client.save_ruleset(org, proj, name, body, seq).await {
-            Ok(_) => "pushed".to_string(),
+            Ok(_) => match &source {
+                RulesetSource::Text(text) if text.document.comments() > 0 => format!(
+                    "pushed ({} stay in the file: the platform cannot hold them)",
+                    comments(text.document.comments())
+                ),
+                _ => "pushed".to_string(),
+            },
             Err(ApiError::Conflict(_)) => {
                 had_error = true;
                 "conflict — run `ordo pull` and retry".to_string()

@@ -9,8 +9,11 @@ use ordo_core::prelude::{
     RuleSet, Value,
 };
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+
+use crate::rule_text::{read_ordo_file, OrdoFile, RuleText};
 
 pub enum LoadedRule {
     Source(RuleSet),
@@ -19,9 +22,17 @@ pub enum LoadedRule {
 
 pub fn load_rule(path: &str) -> Result<LoadedRule> {
     if path.ends_with(".ordo") {
-        let compiled = CompiledRuleSet::load_from_file(path)
-            .with_context(|| format!("Failed to load compiled rule: {}", path))?;
-        return Ok(LoadedRule::Compiled(compiled));
+        return match read_ordo_file(Path::new(path))? {
+            OrdoFile::Compiled(bytes) => CompiledRuleSet::deserialize(&bytes)
+                .map(LoadedRule::Compiled)
+                .with_context(|| format!("Failed to load compiled rule: {}", path)),
+            OrdoFile::Text(text) => {
+                let studio = RuleText::parse(path, text)?.to_runnable()?;
+                let mut ruleset = RuleSet::try_from(studio)?;
+                ruleset.compile()?;
+                Ok(LoadedRule::Source(ruleset))
+            }
+        };
     }
 
     let content =

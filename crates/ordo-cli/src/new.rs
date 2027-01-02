@@ -68,8 +68,8 @@ pub fn run(args: NewArgs, json: bool) -> Result<()> {
 }
 
 fn new_ruleset(project: &Project, name: &str) -> Result<Vec<String>> {
-    let path = project.ruleset_path(name);
-    if path.exists() {
+    let path = project.json_path(name);
+    if path.exists() || project.ordo_path(name).exists() {
         anyhow::bail!("ruleset '{name}' already exists");
     }
     std::fs::create_dir_all(project.rulesets_dir())?;

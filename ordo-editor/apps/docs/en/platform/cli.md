@@ -19,7 +19,7 @@ Every command takes `--json` for machine-readable output.
 
 ```text
 ordo.yaml              project settings and platform link
-rulesets/<name>.json   rulesets
+rulesets/<name>.json   rulesets, as JSON or in the Ordo rule language (<name>.ordo)
 tests/<name>.json      test cases for a ruleset
 facts.json             fact catalog
 concepts.json          concepts (named expressions over facts)
@@ -42,6 +42,7 @@ AGENTS.md              notes for coding agents
 | `exec --rule <file> --input <json>` | Run a single rule file outside a project |
 | `eval <expr> --input <json>` | Evaluate one expression |
 | `fmt`, `lint` | Format rule files; check the graph and style |
+| `convert <name>` | Convert a ruleset between JSON and the [Ordo rule language](/en/guide/ordo-language#convert) |
 | `guard ...` | Agent guardrails. See [Guard](./guard) |
 | `mcp` | Run as an MCP server for coding agents. See [MCP Server](./mcp) |
 | `login`, `whoami`, `link` | Sign in to the platform and link the folder to a project |
@@ -53,7 +54,7 @@ AGENTS.md              notes for coding agents
 
 ## What `validate` checks
 
-- Every expression parses. All errors are listed, each with its step id (`<sub-rule>/<step>` inside a sub-rule).
+- Every expression parses. All errors are listed, each with its step id (`<sub-rule>/<step>` inside a sub-rule), and with the line and column in `.ordo` files.
 - Every `next_step`, sub-rule and entry step exists.
 - With an [input schema](/en/guide/rule-structure#input-schema), rules only read declared fields.
 - Every `$name` is set somewhere: by an action, a decision table, a call result or a sub-rule output. In a condition, an unset variable is no error at run time: the comparison is just false, so a typo quietly changes the result. `$data` and names tested with `exists($name)` are not reported. If your service sends an input field whose name starts with `$`, declare it in the input schema. A sub-rule sees its bindings and its own variables, not the caller's.
@@ -71,6 +72,8 @@ ordo publish loan-approval --env staging
 ordo deployments
 ordo diff                                   # local files against the platform's drafts
 ```
+
+The platform stores JSON. A ruleset you keep as `.ordo` is converted on the way: `push` keeps the canvas layout that is on the platform, and `pull` writes your file in `.ordo` again, without comments if the rules changed.
 
 `push` sends everything unless you add `--rulesets-only`. If the platform has newer changes, it asks you to `ordo pull` first.
 

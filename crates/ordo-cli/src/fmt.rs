@@ -1,10 +1,11 @@
-//! `ordo fmt` — canonically pretty-print ruleset files (studio format),
-//! normalizing any engine-format file to studio on the way.
+//! `ordo fmt` — canonically format ruleset files: JSON (studio format, also
+//! normalizing any engine-format file to studio on the way) and `.ordo` text,
+//! whose comments are kept.
 
 use anyhow::{Context, Result};
 use clap::Args;
 
-use crate::project::Project;
+use crate::project::{parse_studio, read_ruleset_file, Project, RulesetSource};
 
 #[derive(Args)]
 pub struct FmtArgs {
@@ -25,15 +26,20 @@ pub fn run(args: FmtArgs, json: bool) -> Result<()> {
 
     let mut changed = Vec::new();
     for name in &names {
-        let path = project.ruleset_path(name);
-        let before = std::fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        let studio = project.load_studio(name)?;
-        let after = format!("{}\n", serde_json::to_string_pretty(&studio)?);
+        let path = project.ruleset_path(name)?;
+        let (before, after) = match read_ruleset_file(&path, &project.relative(&path))? {
+            RulesetSource::Text(text) => (text.source, text.document.to_string()),
+            RulesetSource::Json(before) => {
+                let studio = parse_studio(name, &before)?;
+                let after = format!("{}\n", serde_json::to_string_pretty(&studio)?);
+                (before, after)
+            }
+        };
         if before != after {
             changed.push(name.clone());
             if !args.check {
-                std::fs::write(&path, &after)?;
+                std::fs::write(&path, &after)
+                    .with_context(|| format!("failed to write {}", path.display()))?;
             }
         }
     }

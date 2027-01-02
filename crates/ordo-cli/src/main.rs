@@ -4,6 +4,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 mod api;
 mod catalog;
 mod config;
+mod convert;
 mod decisions;
 mod deployments;
 mod diff;
@@ -25,6 +26,7 @@ mod pull;
 mod push;
 mod remodel;
 mod replay;
+mod rule_text;
 mod runtime;
 mod test_runner;
 mod trace;
@@ -65,6 +67,8 @@ enum Commands {
     Test(test_runner::TestArgs),
     /// Canonically format the project's ruleset files
     Fmt(fmt::FmtArgs),
+    /// Convert a ruleset between JSON and the Ordo rule language (.ordo)
+    Convert(convert::ConvertArgs),
     /// Lint the project's rulesets for graph and style issues
     Lint(lint::LintArgs),
     /// Agent guardrails — a deterministic policy gate for coding-agent tool
@@ -142,6 +146,7 @@ fn dispatch(command: Commands, json: bool) -> Result<()> {
         Commands::Trace(a) => trace::run(a, json),
         Commands::Test(a) => test_runner::run(a, json),
         Commands::Fmt(a) => fmt::run(a, json),
+        Commands::Convert(a) => convert::run(a, json),
         Commands::Lint(a) => lint::run(a, json),
         Commands::Guard(a) => guard::run(a, json),
         Commands::Replay(a) => replay::run(a, json),

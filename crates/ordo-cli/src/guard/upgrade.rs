@@ -76,8 +76,13 @@ struct FileResult {
     detail: String,
 }
 
+/// The policy once it was converted with `ordo convert`.
+const POLICY_TEXT: &str = "rulesets/policy.ordo";
+
 struct ManagedFile {
     rel: &'static str,
+    /// The file on disk, if it is not at `rel`
+    instead: Option<&'static str>,
     shipped: String,
     state: State,
 }
@@ -99,13 +104,19 @@ pub fn run(args: UpgradeArgs, json: bool) -> Result<()> {
         ),
     };
 
-    let policy = ManagedFile::load(
+    let mut policy = ManagedFile::load(
         &guard_dir,
         "rulesets/policy.json",
         render_policy()?,
         |text| policy_matches(text, LEGACY_POLICIES),
         |text, shipped| policy_matches(text, &[shipped]),
     )?;
+    if policy.state == State::Missing && guard_dir.join(POLICY_TEXT).is_file() {
+        // Writing policy.json next to it would leave two policies, and the
+        // hook lets every call through when it cannot tell which one counts.
+        policy.state = State::Custom;
+        policy.instead = Some(POLICY_TEXT);
+    }
     let tests = ManagedFile::load(
         &guard_dir,
         "tests/policy.json",
@@ -201,6 +212,7 @@ impl ManagedFile {
         };
         Ok(Self {
             rel,
+            instead: None,
             shipped,
             state,
         })
@@ -214,6 +226,9 @@ impl ManagedFile {
         results: &mut Vec<FileResult>,
     ) -> Result<Action> {
         let path = guard_dir.join(self.rel);
+        let on_disk = self
+            .instead
+            .map_or_else(|| path.clone(), |rel| guard_dir.join(rel));
         let (action, detail) = match self.state {
             State::Current => (Action::UpToDate, "matches the current default".to_string()),
             State::Legacy => (
@@ -233,10 +248,10 @@ impl ManagedFile {
         };
         let mut backup = None;
         if action == Action::Replaced {
-            let bak = free_backup_path(&path);
+            let bak = free_backup_path(&on_disk);
             if !dry_run {
-                std::fs::copy(&path, &bak)
-                    .with_context(|| format!("failed to back up {}", path.display()))?;
+                std::fs::copy(&on_disk, &bak)
+                    .with_context(|| format!("failed to back up {}", on_disk.display()))?;
             }
             backup = Some(display_rel(guard_dir, &bak));
         }
@@ -250,9 +265,13 @@ impl ManagedFile {
             }
             std::fs::write(&path, &self.shipped)
                 .with_context(|| format!("failed to write {}", path.display()))?;
+            if self.instead.is_some() {
+                std::fs::remove_file(&on_disk)
+                    .with_context(|| format!("failed to delete {}", on_disk.display()))?;
+            }
         }
         results.push(FileResult {
-            path: self.rel.to_string(),
+            path: self.instead.unwrap_or(self.rel).to_string(),
             action,
             backup,
             detail,

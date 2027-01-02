@@ -6,7 +6,7 @@ use crate::runtime::{execute_loaded_rule, load_rule};
 
 #[derive(Args)]
 pub struct ExecArgs {
-    /// Rule file (JSON, YAML, or .ordo)
+    /// Rule file (JSON, YAML, or .ordo, as text or compiled)
     #[arg(long, value_name = "FILE")]
     rule: String,
 

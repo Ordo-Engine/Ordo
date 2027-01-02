@@ -1,0 +1,74 @@
+ruleset "promo-stacking" {
+  description = "Checkout promotions: which offers apply, how they stack, and the discount cap."
+  version     = "1.0.0"
+  start       = eligible
+
+  input {
+    cart_total     : decimal
+    member_tier    : string  = "none"
+    coupon_code    : string  = ""
+    is_first_order : boolean = false
+    has_sale_items : boolean = false
+  }
+}
+
+decision eligible "Minimum spend" {
+  when cart_total < 50 -> no_promo
+  else                 -> offers
+}
+
+table offers "Matching offers" {
+  hit = collect
+
+  | member_tier | coupon_code | is_first_order | cart_total | has_sale_items => offer                | amount                      |
+  | "gold"      | -           | -              | -          | false          => "member_gold_10pct"  | round(cart_total * 0.10, 2) |
+  | "silver"    | -           | -              | -          | false          => "member_silver_5pct" | round(cart_total * 0.05, 2) |
+  | -           | -           | true           | -          | -              => "first_order_20"     | decimal("20")               |
+  | -           | -           | -              | >= 300     | -              => "spend_300_save_30"  | decimal("30")               |
+  | -           | "SAVE50"    | false          | >= 200     | -              => "coupon_save50"      | decimal("50")               |
+
+  -> stack
+}
+
+action stack "Stack and cap" {
+  raw_discount = sum($amount)
+  cap          = round(cart_total * 0.25, 2)
+  discount     = min($raw_discount, $cap)
+  -> any_offer
+}
+
+decision any_offer "Any offer?" {
+  when len($offer) == 0     -> no_promo
+  when $raw_discount > $cap -> capped
+  else                      -> applied
+}
+
+result applied "Promotions applied" {
+  code    = "PROMO_APPLIED"
+  message = "Promotions applied"
+  output {
+    offers   = $offer
+    discount = $discount
+    pay      = cart_total - $discount
+  }
+}
+
+result capped "Promotions capped" {
+  code    = "PROMO_CAPPED"
+  message = "Discount capped at 25% of the cart"
+  output {
+    offers   = $offer
+    discount = $discount
+    uncapped = $raw_discount
+    pay      = cart_total - $discount
+  }
+}
+
+result no_promo "No promotion" {
+  code    = "NO_PROMO"
+  message = "No promotion applies"
+  output {
+    discount = decimal("0")
+    pay      = cart_total
+  }
+}

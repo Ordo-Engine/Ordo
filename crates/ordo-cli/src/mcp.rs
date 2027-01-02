@@ -305,7 +305,7 @@ fn tool_specs() -> Vec<Value> {
     let path_arg = |desc: &str| json!({ "type": "object", "properties": { "path": { "type": "string", "description": desc } }, "required": ["path"] });
     vec![
         json!({ "name": "list_files", "description": "List every file in the project (the file tree).", "inputSchema": { "type": "object" } }),
-        json!({ "name": "read_file", "description": "Read a file's full contents.", "inputSchema": path_arg("e.g. 'rulesets/loan-approval.json', 'facts.json'") }),
+        json!({ "name": "read_file", "description": "Read a file's full contents.", "inputSchema": path_arg("e.g. 'rulesets/loan-approval.json' (or .ordo), 'facts.json'") }),
         json!({ "name": "grep", "description": "Search the project's files for a substring. Returns matching path:line hits.", "inputSchema": { "type": "object", "properties": { "query": { "type": "string" } }, "required": ["query"] } }),
         json!({ "name": "write_file", "description": "Create or overwrite a file with the full new contents.", "inputSchema": { "type": "object", "properties": { "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["path", "content"] } }),
         json!({ "name": "delete_file", "description": "Delete a rulesets/tests/contracts file. Deleting a ruleset is high-risk.", "inputSchema": path_arg("the file path to delete") }),

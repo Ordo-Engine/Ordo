@@ -204,6 +204,24 @@ impl CompiledRuleSet {
             .ok_or_else(|| OrdoError::parse_error("Sub-rule not found in compiled ruleset"))
     }
 
+    /// Whether `bytes` start with the header of a compiled ruleset.
+    ///
+    /// A `.ordo` file is either compiled or text in the Ordo rule language.
+    /// Text never starts with this header: its keywords are lower case.
+    pub fn has_magic(bytes: &[u8]) -> bool {
+        bytes.starts_with(MAGIC)
+    }
+
+    /// [`CompiledRuleSet::has_magic`] for a file, reading only its header.
+    pub fn is_compiled_file(path: impl AsRef<Path>) -> std::io::Result<bool> {
+        use std::io::Read;
+        let mut header = Vec::new();
+        fs::File::open(path)?
+            .take(MAGIC.len() as u64)
+            .read_to_end(&mut header)?;
+        Ok(Self::has_magic(&header))
+    }
+
     pub fn rebuild_index(&mut self) {
         self.step_index.clear();
         for (idx, step) in self.steps.iter().enumerate() {

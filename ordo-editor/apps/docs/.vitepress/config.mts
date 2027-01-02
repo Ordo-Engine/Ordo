@@ -7,6 +7,8 @@ const POSTHOG_KEY = 'phc_BCRuie4xhbSduEL471w7XvQyPcP14QBXPidqdHYf4VY'
 const POSTHOG_HOST = 'https://us.i.posthog.com'
 // Named events and the `window.ordoTrack` helpers the PostHog setup below uses.
 const TRACK_SCRIPT = readFileSync(new URL('./track.client.js', import.meta.url), 'utf8')
+// Highlighting for the Ordo rule language
+const ORDO_GRAMMAR = JSON.parse(readFileSync(new URL('./ordo.tmLanguage.json', import.meta.url), 'utf8'))
 
 // Support dual deployment:
 // - GitHub Pages: /Ordo/docs/
@@ -27,6 +29,7 @@ const sidebar_en = [
     text: 'Writing Rules',
     items: [
       { text: 'Rule Structure', link: '/en/guide/rule-structure' },
+      { text: 'Ordo Rule Language', link: '/en/guide/ordo-language' },
       { text: 'Expressions', link: '/en/guide/expression-syntax' },
       { text: 'Decision Tables', link: '/en/guide/decision-table' },
       { text: 'Built-in Functions', link: '/en/guide/builtin-functions' },
@@ -94,6 +97,7 @@ const sidebar_zh = [
     text: '编写规则',
     items: [
       { text: '规则结构', link: '/zh/guide/rule-structure' },
+      { text: 'Ordo 规则语言', link: '/zh/guide/ordo-language' },
       { text: '表达式', link: '/zh/guide/expression-syntax' },
       { text: '决策表', link: '/zh/guide/decision-table' },
       { text: '内置函数', link: '/zh/guide/builtin-functions' },
@@ -165,6 +169,8 @@ export default withMermaid(defineConfig({
   
   // Last updated timestamp
   lastUpdated: true,
+
+  markdown: { languages: [ORDO_GRAMMAR] },
   
   head: [
     // Favicons - use relative paths that work with any base

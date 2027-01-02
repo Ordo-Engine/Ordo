@@ -22,7 +22,8 @@ use ordo_core::prelude::{BinaryOp, Condition, Expr, RuleSet, StepKind, Value};
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
-use crate::project::{ruleset_name, Project};
+use crate::project::{read_ruleset_file, ruleset_name, Project, RulesetSource};
+use crate::rule_text::{ordo_file, OrdoFile, RuleText};
 use crate::runtime::{execute_loaded_rule, LoadedRule};
 
 /// Probes are derived per (threshold × seed); cap the total so a large table
@@ -35,7 +36,7 @@ const MAX_LISTED: usize = 20;
 
 #[derive(Args)]
 pub struct ImpactArgs {
-    /// Ruleset name (or rulesets/<name>.json)
+    /// Ruleset name (or its file in rulesets/)
     ruleset: String,
 
     /// Baseline git revision (default: HEAD)
@@ -540,14 +541,14 @@ pub(crate) fn compute_remodel(
 /// Load the baseline ruleset. `Ok(None)` when it does not exist there (a new
 /// ruleset, or a project not under git yet).
 fn load_base(project: &Project, name: &str, base: &Base) -> Result<Option<RuleSet>> {
-    let (text, concepts) = match base {
+    let (source, concepts) = match base {
         Base::File(path) => {
-            let text = std::fs::read_to_string(path)
+            let source = read_ruleset_file(Path::new(path), path)
                 .with_context(|| format!("failed to read baseline {path}"))?;
-            (text, project.load_concepts()?)
+            (source, project.load_concepts()?)
         }
         Base::Rev(rev) => {
-            let Some(text) = git_show(&project.root, rev, &format!("rulesets/{name}.json"))? else {
+            let Some(source) = ruleset_at(&project.root, rev, name)? else {
                 return Ok(None);
             };
             // Concepts at the same revision, so a concept edit counts as a change.
@@ -557,10 +558,32 @@ fn load_base(project: &Project, name: &str, base: &Base) -> Result<Option<RuleSe
                 Some(_) => Vec::new(),
                 None => project.load_concepts()?,
             };
-            (text, concepts)
+            (source, concepts)
         }
     };
-    crate::project::engine_from_text(name, &text, &concepts).map(Some)
+    source.to_engine(name, &concepts).map(Some)
+}
+
+/// The ruleset at a git revision. It may have been converted since, so both
+/// file endings count.
+fn ruleset_at(root: &Path, rev: &str, name: &str) -> Result<Option<RulesetSource>> {
+    let json = git_show(root, rev, &format!("rulesets/{name}.json"))?;
+    let file = format!("rulesets/{name}.ordo");
+    let text = match git_show(root, rev, &file)?.map(String::into_bytes) {
+        Some(bytes) => match ordo_file(bytes)? {
+            OrdoFile::Text(text) => Some(RuleText::parse(&format!("{rev}:{file}"), text)?),
+            OrdoFile::Compiled(_) => None,
+        },
+        None => None,
+    };
+    match (json, text) {
+        (Some(_), Some(_)) => anyhow::bail!(
+            "the ruleset '{name}' exists twice at {rev}, as .json and .ordo; \
+             compare with one of them using --base-file"
+        ),
+        (Some(json), None) => Ok(Some(RulesetSource::Json(json))),
+        (None, text) => Ok(text.map(|text| RulesetSource::Text(Box::new(text)))),
+    }
 }
 
 /// `git show <rev>:./<rel>` from the project root. `Ok(None)` when the

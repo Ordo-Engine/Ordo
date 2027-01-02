@@ -1,6 +1,6 @@
 # What is Ordo?
 
-Ordo is an open-source decision engine. You write business rules as JSON or YAML files, and Ordo validates, tests, runs and traces them. The name is Latin for "order".
+Ordo is an open-source decision engine. You write business rules as files, in the [Ordo rule language](./ordo-language), JSON or YAML, and Ordo validates, tests, runs and traces them. The name is Latin for "order".
 
 ## The problem it solves
 

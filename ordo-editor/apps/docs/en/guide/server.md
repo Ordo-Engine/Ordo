@@ -25,8 +25,9 @@ Every flag also has an `ORDO_*` environment variable. See [Server Options](/en/r
 
 Without `--rules-dir`, rules live in memory and are gone after a restart. With it:
 
-- `.json`, `.yaml` and `.yml` files in the folder are loaded at startup. The file name is the rule name.
-- Rules created, updated or deleted through the API are written to the folder.
+- `.json`, `.yaml`, `.yml` and [`.ordo`](./ordo-language) files in the folder are loaded at startup. The file name is the rule name.
+- Rules created, updated or deleted through the API are written to the folder, as JSON. If the rule came from an `.ordo` file, that file stays but is not used any more, and the readiness check lists it until you delete one of the two.
+- Compiled `.ordo` files are not loaded.
 - A write-ahead log in `<rules-dir>/wal/` makes writes crash safe.
 
 ```bash

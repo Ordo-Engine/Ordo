@@ -265,7 +265,7 @@ fn convert_sub_rule_graph(g: StudioSubRuleGraph) -> Result<SubRuleGraph, Convert
 
 // ── Expr conversion ───────────────────────────────────────────────────────────
 
-fn convert_expr(expr: StudioExpr, step_id: &str) -> Result<Expr, ConvertError> {
+pub(crate) fn convert_expr(expr: StudioExpr, step_id: &str) -> Result<Expr, ConvertError> {
     match expr {
         StudioExpr::Literal { value, .. } => {
             let v = json_to_core_value(value)
@@ -394,7 +394,7 @@ fn parse_binary_op_enum(op: &str) -> Result<BinaryOp, String> {
     }
 }
 
-fn expr_to_log_message(expr: StudioExpr) -> String {
+pub(crate) fn expr_to_log_message(expr: StudioExpr) -> String {
     match &expr {
         StudioExpr::Literal {
             value: serde_json::Value::String(s),
@@ -404,7 +404,7 @@ fn expr_to_log_message(expr: StudioExpr) -> String {
     }
 }
 
-fn terminal_message_to_engine_string(message: Option<StudioTerminalMessage>) -> String {
+pub(crate) fn terminal_message_to_engine_string(message: Option<StudioTerminalMessage>) -> String {
     match message {
         None => String::new(),
         Some(StudioTerminalMessage::String(message)) => message,

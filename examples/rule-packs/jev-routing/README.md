@@ -167,7 +167,7 @@ for the details.
 ## Change a threshold, see what moves
 
 Support is swamped and someone proposes auto refunding from 0.80 instead of
-0.85. Change both `">= 0.85"` cells in the route table to `">= 0.8"` and run
+0.85. Change both `>= 0.85` cells in the route table to `>= 0.8` and run
 `ordo test`: all 12 tests still pass. Then:
 
 ```

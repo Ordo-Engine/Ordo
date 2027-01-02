@@ -36,7 +36,7 @@ pub use jit::{
     SchemaJITStats, TypedContext,
 };
 pub use optimizer::{ExprOptimizer, OptimizationStats};
-pub use parser::ExprParser;
+pub use parser::{ExprParser, ExprSyntaxError};
 pub use profiler::{
     hash_expr, ExprProfile, JITDecision, JITPriority, Profiler, ProfilerConfig, ProfilerStats,
     RulePathProfile,

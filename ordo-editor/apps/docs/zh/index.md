@@ -29,7 +29,7 @@ features:
     link: /zh/platform/cli
     linkText: 命令行
   - title: 规则是文件
-    details: 规则是 JSON 或 YAML，和代码一起进 git，带自己的测试。表达式语言有边界，没有循环，也不能改外部状态，人写的和 AI 写的规则都能被校验。单次执行在微秒级，HTTP、gRPC、WASM 都能跑。
+    details: 规则是文本文件（.ordo、JSON 或 YAML），和代码一起进 git，带自己的测试。表达式语言有边界，没有循环，也不能改外部状态，人写的和 AI 写的规则都能被校验。单次执行在微秒级，HTTP、gRPC、WASM 都能跑。
     link: /zh/guide/rule-structure
     linkText: 规则结构
 ---

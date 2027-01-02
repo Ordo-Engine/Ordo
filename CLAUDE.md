@@ -93,6 +93,8 @@ Ordo is a high-performance rule engine. The Rust backend and TypeScript frontend
 
 Features: `default = ["derive", "jit", "signature"]`. JIT is not available on `wasm32`.
 
+**`ordo-studio-format`** — Studio JSON ↔ engine conversion, and the Ordo rule language (`src/text/`): parser, formatter and conversion for `.ordo` text files. Runs in WASM too. Text and compiled files share the ending `.ordo`; always tell them apart with `CompiledRuleSet::has_magic`, never by the extension. The language reference is `ordo-editor/apps/docs/{en,zh}/guide/ordo-language.md`; its examples are tested.
+
 **`ordo-derive`** — Proc-macro crate. Provides `#[derive(TypedContext)]` which generates the typed schema needed by the JIT compiler.
 
 **`ordo-proto`** — gRPC protobuf definitions (via `tonic`/`prost`). Defines `OrdoService` with `Execute`, `BatchExecute`, `Eval`, `ListRuleSets`, `GetRuleSet`, `Health`.
@@ -104,7 +106,7 @@ Features: `default = ["derive", "jit", "signature"]`. JIT is not available on `w
 
 Key server modules:
 - `config.rs` — `ServerConfig` (Clap + env vars, all prefixed `ORDO_*`)
-- `store.rs` — `RuleStore`: in-memory (`DashMap`) or file-backed (`.json`/`.yaml`/`.yml`), with version history
+- `store.rs` — `RuleStore`: in-memory (`DashMap`) or file-backed (`.json`/`.yaml`/`.yml`, and `.ordo` text read-only), with version history
 - `tenant.rs` — `TenantManager` / `TenantStore`: per-tenant QPS limits, burst limits, timeouts
 - `audit.rs` — JSON Lines audit log with configurable sampling rate
 - `telemetry.rs` — Tracing subscriber init + optional OTLP export (`ORDO_OTLP_ENDPOINT`)

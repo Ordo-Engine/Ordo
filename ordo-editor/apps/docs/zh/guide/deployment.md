@@ -91,7 +91,7 @@ ordo-sign --key ./keys/private.key --input rule.json # 生成 rule.signed.json
 ordo-verify --key ./keys/public.key --input rule.signed.json
 ```
 
-`ordo-sign` 会给 JSON 和 YAML 文件加上 `_signature` 字段，也能签编译好的 `.ordo` 文件。用 `--output` 指定输出文件名。不要把 `private.key` 放进仓库。
+`ordo-sign` 会给 JSON 和 YAML 文件加上 `_signature` 字段，也能签编译好的 `.ordo` 文件。[规则文本](./ordo-language)里放不下签名，请先转换成 JSON。用 `--output` 指定输出文件名。不要把 `private.key` 放进仓库。
 
 ```bash
 ordo-server --rules-dir ./rules \

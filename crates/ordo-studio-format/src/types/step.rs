@@ -120,8 +120,8 @@ pub struct StudioExternalCall {
     #[serde(rename = "type")]
     pub call_type: String,
     pub target: String,
-    #[serde(default)]
-    pub params: std::collections::HashMap<String, StudioExpr>,
+    #[serde(default, serialize_with = "super::sorted")]
+    pub params: hashbrown::HashMap<String, StudioExpr>,
     #[serde(default)]
     pub result_variable: Option<String>,
     #[serde(default)]

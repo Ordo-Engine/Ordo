@@ -29,7 +29,7 @@ features:
     link: /en/platform/cli
     linkText: CLI
   - title: Rules are files
-    details: Rules are JSON or YAML, in git next to your code, with their own tests. The expression language is bounded, with no loops and no side effects, so rules written by people and by AI can both be checked. A rule runs in microseconds, over HTTP, gRPC or WASM.
+    details: Rules are text files (.ordo, JSON or YAML), in git next to your code, with their own tests. The expression language is bounded, with no loops and no side effects, so rules written by people and by AI can both be checked. A rule runs in microseconds, over HTTP, gRPC or WASM.
     link: /en/guide/rule-structure
     linkText: Rule structure
 ---

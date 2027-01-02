@@ -13,7 +13,7 @@ pub struct StudioRuleSet {
     pub start_step_id: String,
     pub steps: Vec<StudioStep>,
     /// Named inline sub-rule graphs
-    #[serde(default)]
+    #[serde(default, serialize_with = "super::sorted")]
     pub sub_rules: HashMap<String, StudioSubRuleGraph>,
     /// Visual groups — stored as-is, not used during execution
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,7 +43,7 @@ pub struct StudioConfig {
     pub input_schema: Option<serde_json::Value>,
     #[serde(default)]
     pub output_schema: Option<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "super::sorted")]
     pub metadata: HashMap<String, String>,
     /// Report a decision table without a default row as an error in validation
     #[serde(

@@ -19,6 +19,15 @@ pub struct ExprParser {
     depth: usize,
 }
 
+/// Why an expression does not parse, and where.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExprSyntaxError {
+    /// Where the parser stopped, in characters from the start. Equal to the
+    /// length of the input when it ended too early.
+    pub position: usize,
+    pub message: String,
+}
+
 impl ExprParser {
     /// Create a new parser
     pub fn new(input: &str) -> Self {
@@ -31,20 +40,36 @@ impl ExprParser {
 
     /// Parse the input into an expression
     pub fn parse(input: &str) -> Result<Expr> {
-        if input.len() > MAX_EXPRESSION_LEN {
+        Self::new(input).parse_input(input.len())
+    }
+
+    /// Like [`ExprParser::parse`], for editors and file formats that point at
+    /// the place of an error.
+    pub fn parse_with_position(input: &str) -> std::result::Result<Expr, ExprSyntaxError> {
+        let mut parser = Self::new(input);
+        parser
+            .parse_input(input.len())
+            .map_err(|error| ExprSyntaxError {
+                position: parser.pos,
+                message: match error {
+                    OrdoError::ParseError { message, .. } => message.into_owned(),
+                    other => other.to_string(),
+                },
+            })
+    }
+
+    fn parse_input(&mut self, bytes: usize) -> Result<Expr> {
+        if bytes > MAX_EXPRESSION_LEN {
             return Err(OrdoError::parse_error(format!(
-                "Expression too long: {} bytes (max {})",
-                input.len(),
-                MAX_EXPRESSION_LEN
+                "Expression too long: {bytes} bytes (max {MAX_EXPRESSION_LEN})"
             )));
         }
-        let mut parser = Self::new(input);
-        let expr = parser.parse_expr()?;
-        parser.skip_whitespace();
-        if parser.pos < parser.input.len() {
+        let expr = self.parse_expr()?;
+        self.skip_whitespace();
+        if self.pos < self.input.len() {
             return Err(OrdoError::parse_error(format!(
                 "Unexpected character at position {}: '{}'",
-                parser.pos, parser.input[parser.pos]
+                self.pos, self.input[self.pos]
             )));
         }
         Ok(expr)
@@ -717,6 +742,21 @@ mod tests {
         let deep = format!("{}true", nots);
         let err = ExprParser::parse(&deep).unwrap_err();
         assert!(err.to_string().contains("nesting depth"));
+    }
+
+    #[test]
+    fn test_parse_with_position_points_at_the_problem() {
+        let position = |s: &str| ExprParser::parse_with_position(s).unwrap_err().position;
+        assert_eq!(position("age >= "), 7);
+        assert_eq!(position("age = 18"), 4);
+        assert_eq!(position("round(a, 2"), 10);
+        assert_eq!(position("a + * b"), 4);
+        let err = ExprParser::parse_with_position("(a").unwrap_err();
+        assert_eq!(err.message, "Expected ')'");
+        assert_eq!(
+            ExprParser::parse_with_position("a + 1").unwrap(),
+            ExprParser::parse("a + 1").unwrap()
+        );
     }
 
     #[test]

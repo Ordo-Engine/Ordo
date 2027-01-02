@@ -41,6 +41,21 @@ discount:
   next_step: price
 ```
 
+In the [Ordo rule language](./ordo-language#table):
+
+```ordo
+table discount "Discount" {
+  hit = first
+
+  | customer.tier        | order.amount => discount | reason                  |
+  | "gold"               | >= 1000      => 0.15     | "Gold, large order"     |
+  | ["silver", "bronze"] | 100..999     => 0.05     | customer.tier + " tier" |
+  | else                                => 0        | "No discount"           |
+
+  -> price
+}
+```
+
 ## Input cells
 
 | Cell                               | Matches when                                |

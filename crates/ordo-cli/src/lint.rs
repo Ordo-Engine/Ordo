@@ -31,23 +31,10 @@ pub fn run(args: LintArgs, json: bool) -> Result<()> {
     let mut reports = Vec::with_capacity(names.len());
     for name in &names {
         let report = validate_one(&project, name, &concepts);
-        let errors: Vec<String> = report
-            .errors
-            .into_iter()
-            .map(|e| match e.step_id {
-                Some(s) => format!("[{s}] {}", e.message),
-                None => e.message,
-            })
-            .collect();
+        let errors: Vec<String> = report.errors.into_iter().map(|e| e.to_string()).collect();
 
-        let mut warnings: Vec<String> = report
-            .warnings
-            .into_iter()
-            .map(|w| match w.step_id {
-                Some(s) => format!("[{s}] {}", w.message),
-                None => w.message,
-            })
-            .collect();
+        let mut warnings: Vec<String> =
+            report.warnings.into_iter().map(|w| w.to_string()).collect();
         let tests_path = project.tests_path(name);
         let has_tests = std::fs::read_to_string(&tests_path)
             .ok()
@@ -76,7 +63,7 @@ pub fn run(args: LintArgs, json: bool) -> Result<()> {
                 r.ruleset
             );
             for e in &r.errors {
-                println!("    error: {e}");
+                println!("    error: {}", e.replace('\n', "\n    "));
             }
             for w in &r.warnings {
                 println!("    warning: {w}");

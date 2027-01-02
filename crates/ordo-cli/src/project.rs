@@ -4,7 +4,8 @@
 //! Layout (mirrors the Studio project model):
 //! ```text
 //! ordo.yaml              project + link config
-//! rulesets/<name>.json   a ruleset in studio format
+//! rulesets/<name>.json   a ruleset in studio format, or
+//! rulesets/<name>.ordo   the same in the Ordo rule language
 //! facts.json             fact catalog
 //! concepts.json          concept catalog
 //! tests/<name>.json      test cases for a ruleset
@@ -17,20 +18,53 @@
 //! materialization from `concepts.json`, the same pipeline the platform runs.
 
 use anyhow::{Context, Result};
-use ordo_core::prelude::RuleSet;
+use ordo_core::prelude::{CompiledRuleSet, RuleSet};
 use ordo_studio_format::{
     engine_to_studio, studio_draft_to_engine_with_concepts, ConceptDefinition, StudioRuleSet,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::rule_text::{has_ordo_extension, read_ordo_file, OrdoFile, RuleText};
+
 pub const CONFIG_FILE: &str = "ordo.yaml";
 
 /// Normalize a ruleset identifier the user might type — a bare name, a
-/// `rulesets/<name>.json` path, or `<name>.json` — down to the bare name.
+/// `rulesets/<name>.json` path, or `<name>.json` (or `.ordo`) — down to the
+/// bare name.
 pub fn ruleset_name(id: &str) -> String {
     let s = id.strip_prefix("rulesets/").unwrap_or(id);
-    s.strip_suffix(".json").unwrap_or(s).to_string()
+    s.strip_suffix(".json")
+        .or_else(|| s.strip_suffix(".ordo"))
+        .unwrap_or(s)
+        .to_string()
+}
+
+/// A ruleset file as read from disk or from git.
+pub enum RulesetSource {
+    Json(String),
+    Text(Box<RuleText>),
+}
+
+impl RulesetSource {
+    /// The ruleset in studio format, normalizing an engine-format JSON file
+    /// (steps as an object — e.g. a template).
+    pub fn to_studio(&self, name: &str) -> Result<StudioRuleSet> {
+        match self {
+            RulesetSource::Json(text) => parse_studio(name, text),
+            RulesetSource::Text(text) => text.to_studio(),
+        }
+    }
+
+    /// The executable engine `RuleSet`: studio→engine plus concept
+    /// materialization. This mirrors the platform's `convert` endpoint, offline.
+    pub fn to_engine(&self, name: &str, concepts: &[ConceptDefinition]) -> Result<RuleSet> {
+        let studio = match self {
+            RulesetSource::Json(text) => parse_studio(name, text)?,
+            RulesetSource::Text(text) => text.to_runnable()?,
+        };
+        studio_draft_to_engine_with_concepts(&studio, concepts).map_err(|e| anyhow::anyhow!("{e}"))
+    }
 }
 
 /// Read a JSON array file as raw `Value`s (not a typed struct — used where the
@@ -110,8 +144,63 @@ impl Project {
     pub fn tests_dir(&self) -> PathBuf {
         self.root.join("tests")
     }
-    pub fn ruleset_path(&self, name: &str) -> PathBuf {
+    pub fn json_path(&self, name: &str) -> PathBuf {
         self.rulesets_dir().join(format!("{name}.json"))
+    }
+    pub fn ordo_path(&self, name: &str) -> PathBuf {
+        self.rulesets_dir().join(format!("{name}.ordo"))
+    }
+
+    /// The one file a ruleset is in, if there is one. Two files with the same
+    /// name are an error: whichever were used, an edit to the other would be
+    /// ignored.
+    pub fn find_ruleset(&self, name: &str) -> Result<Option<PathBuf>> {
+        let (json, ordo) = (self.json_path(name), self.ordo_path(name));
+        match (json.is_file(), is_rule_text(&ordo)) {
+            (true, true) => anyhow::bail!(
+                "the ruleset '{name}' exists twice, as {} and {}. \
+                 Keep one and delete or move the other",
+                self.relative(&json),
+                self.relative(&ordo)
+            ),
+            (true, false) => Ok(Some(json)),
+            (false, true) => Ok(Some(ordo)),
+            (false, false) => Ok(None),
+        }
+    }
+
+    pub fn ruleset_path(&self, name: &str) -> Result<PathBuf> {
+        if let Some(path) = self.find_ruleset(name)? {
+            return Ok(path);
+        }
+        let ordo = self.ordo_path(name);
+        if ordo.is_file() {
+            anyhow::bail!(
+                "{} is a compiled ruleset, which a project cannot check or change. \
+                 Run it with `ordo exec --rule`",
+                self.relative(&ordo)
+            );
+        }
+        anyhow::bail!(
+            "ruleset '{name}' not found ({} or {name}.ordo)",
+            self.json_path(name).display()
+        )
+    }
+
+    /// A path as messages show it: from the project root, with `/` on every
+    /// system.
+    pub fn relative(&self, path: &Path) -> String {
+        let relative = path.strip_prefix(&self.root).unwrap_or(path);
+        let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
+        match relative.is_absolute() {
+            true => relative.display().to_string(),
+            false => parts.join("/"),
+        }
+    }
+
+    pub fn read_ruleset(&self, name: &str) -> Result<RulesetSource> {
+        let path = self.ruleset_path(name)?;
+        read_ruleset_file(&path, &self.relative(&path))
     }
     pub fn tests_path(&self, name: &str) -> PathBuf {
         self.tests_dir().join(format!("{name}.json"))
@@ -123,7 +212,8 @@ impl Project {
         self.root.join("concepts.json")
     }
 
-    /// Every ruleset name (sorted) — the stems of `rulesets/*.json`.
+    /// Every ruleset name (sorted) — the stems of `rulesets/*.json` and of the
+    /// `.ordo` files that hold text.
     pub fn ruleset_names(&self) -> Result<Vec<String>> {
         let dir = self.rulesets_dir();
         let mut names = Vec::new();
@@ -132,7 +222,8 @@ impl Project {
                 .with_context(|| format!("failed to read {}", dir.display()))?
             {
                 let path = entry?.path();
-                if path.extension().and_then(|e| e.to_str()) == Some("json") {
+                let is_json = path.extension().and_then(|e| e.to_str()) == Some("json");
+                if is_json || is_rule_text(&path) {
                     if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                         names.push(stem.to_string());
                     }
@@ -140,6 +231,7 @@ impl Project {
             }
         }
         names.sort();
+        names.dedup();
         Ok(names)
     }
 
@@ -158,15 +250,6 @@ impl Project {
         serde_json::from_str(&text).with_context(|| format!("invalid {}", path.display()))
     }
 
-    /// Read a ruleset file as a `StudioRuleSet`, normalizing an engine-format
-    /// file (steps as an object — e.g. a template) into studio format on read.
-    pub fn load_studio(&self, name: &str) -> Result<StudioRuleSet> {
-        let path = self.ruleset_path(name);
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("ruleset '{name}' not found ({})", path.display()))?;
-        parse_studio(name, &text)
-    }
-
     /// The project's virtual file tree (the paths an agent sees), mirroring the
     /// Studio file list: config + catalogs + each ruleset's files.
     pub fn list_files(&self) -> Vec<String> {
@@ -177,7 +260,11 @@ impl Project {
         ];
         if let Ok(names) = self.ruleset_names() {
             for n in &names {
-                files.push(format!("rulesets/{n}.json"));
+                for path in [self.json_path(n), self.ordo_path(n)] {
+                    if path.is_file() {
+                        files.push(self.relative(&path));
+                    }
+                }
                 if self.tests_path(n).is_file() {
                     files.push(format!("tests/{n}.json"));
                 }
@@ -202,14 +289,33 @@ impl Project {
         Ok(self.root.join(rel))
     }
 
-    /// Build the executable engine `RuleSet` for a ruleset: studio→engine plus
-    /// concept materialization from `concepts.json`. This mirrors the platform's
-    /// `convert` endpoint, offline.
+    /// Build the executable engine `RuleSet` for a ruleset, with the concepts
+    /// from `concepts.json`.
     pub fn load_engine(&self, name: &str) -> Result<RuleSet> {
-        let studio = self.load_studio(name)?;
-        let concepts = self.load_concepts()?;
-        studio_draft_to_engine_with_concepts(&studio, &concepts).map_err(|e| anyhow::anyhow!("{e}"))
+        let source = self.read_ruleset(name)?;
+        source.to_engine(name, &self.load_concepts()?)
     }
+}
+
+/// Whether a file is a ruleset in the Ordo rule language. A compiled ruleset
+/// has the same ending, but is not a file of the project.
+fn is_rule_text(path: &Path) -> bool {
+    has_ordo_extension(path) && matches!(CompiledRuleSet::is_compiled_file(path), Ok(false))
+}
+
+/// Read a JSON or `.ordo` ruleset file; `label` names it in error messages.
+pub fn read_ruleset_file(path: &Path, label: &str) -> Result<RulesetSource> {
+    if has_ordo_extension(path) {
+        return match read_ordo_file(path)? {
+            OrdoFile::Text(text) => {
+                Ok(RulesetSource::Text(Box::new(RuleText::parse(label, text)?)))
+            }
+            OrdoFile::Compiled(_) => anyhow::bail!("{label} is a compiled ruleset, not rule text"),
+        };
+    }
+    std::fs::read_to_string(path)
+        .map(RulesetSource::Json)
+        .with_context(|| format!("failed to read {label}"))
 }
 
 /// Parse ruleset file text as a `StudioRuleSet`, normalizing an engine-format
@@ -217,6 +323,12 @@ impl Project {
 pub fn parse_studio(name: &str, text: &str) -> Result<StudioRuleSet> {
     let raw: serde_json::Value =
         serde_json::from_str(text).with_context(|| format!("invalid JSON in {name}"))?;
+    studio_from_json(name, raw)
+}
+
+/// Like `parse_studio`, for JSON that is already parsed, such as a draft from
+/// the platform.
+pub fn studio_from_json(name: &str, raw: serde_json::Value) -> Result<StudioRuleSet> {
     if raw.get("steps").map(|s| s.is_object()).unwrap_or(false) {
         // Engine format (steps as a map) → normalize to studio.
         let engine: RuleSet = serde_json::from_value(raw)
@@ -226,14 +338,6 @@ pub fn parse_studio(name: &str, text: &str) -> Result<StudioRuleSet> {
         serde_json::from_value(raw)
             .with_context(|| format!("invalid studio-format ruleset '{name}'"))
     }
-}
-
-/// Build an executable engine `RuleSet` from ruleset file text plus a concept
-/// catalog — the same pipeline as `Project::load_engine`, for text that does
-/// not live in the working tree (e.g. a git revision).
-pub fn engine_from_text(name: &str, text: &str, concepts: &[ConceptDefinition]) -> Result<RuleSet> {
-    let studio = parse_studio(name, text)?;
-    studio_draft_to_engine_with_concepts(&studio, concepts).map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 #[cfg(test)]
@@ -258,6 +362,7 @@ mod tests {
         assert_eq!(ruleset_name("loan-approval"), "loan-approval");
         assert_eq!(ruleset_name("loan-approval.json"), "loan-approval");
         assert_eq!(ruleset_name("rulesets/loan-approval.json"), "loan-approval");
+        assert_eq!(ruleset_name("rulesets/loan-approval.ordo"), "loan-approval");
     }
 
     #[test]

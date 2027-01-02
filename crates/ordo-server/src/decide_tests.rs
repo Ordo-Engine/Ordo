@@ -31,7 +31,13 @@ use crate::{
 };
 
 const REFUND_ROUTING: &str =
-    include_str!("../../../examples/rule-packs/jev-routing/rulesets/refund-routing.json");
+    include_str!("../../../examples/rule-packs/jev-routing/rulesets/refund-routing.ordo");
+
+/// The rule pack in the JSON form the API takes.
+fn refund_routing_json() -> Value {
+    let document = ordo_studio_format::text::Document::parse(REFUND_ROUTING).unwrap();
+    serde_json::to_value(document.to_studio().unwrap()).unwrap()
+}
 
 /// What the mock upstream saw: (authorization header, body) per call.
 type Seen = Arc<Mutex<Vec<(Option<String>, Value)>>>;
@@ -221,7 +227,7 @@ fn questions() -> Value {
 }
 
 async fn upload_refund_routing(app: &Router) {
-    let ruleset: Value = serde_json::from_str(REFUND_ROUTING).unwrap();
+    let ruleset = refund_routing_json();
     let (status, _, body) = call(app, "POST", "/api/v1/rulesets", None, Some(&ruleset)).await;
     assert!(status.is_success(), "upload failed: {status} {body}");
 }
@@ -520,11 +526,16 @@ async fn a_rule_error_keeps_the_answers() {
 }
 
 #[test]
-fn studio_format_rulesets_load_from_the_rules_dir() {
-    let dir = temp_dir("studio");
-    std::fs::write(dir.join("refund-routing.json"), REFUND_ROUTING).unwrap();
-    let mut store = RuleStore::new_with_persistence(dir);
-    assert_eq!(store.load_from_dir().unwrap(), 1);
-    let ruleset = store.get("refund-routing").expect("loaded");
-    assert_eq!(ruleset.config.entry_step, "escalation");
+fn rule_packs_load_from_the_rules_dir() {
+    for (file, content) in [
+        ("refund-routing.ordo", REFUND_ROUTING.to_string()),
+        ("refund-routing.json", refund_routing_json().to_string()),
+    ] {
+        let dir = temp_dir(&file.replace('.', "-"));
+        std::fs::write(dir.join(file), content).unwrap();
+        let mut store = RuleStore::new_with_persistence(dir);
+        assert_eq!(store.load_from_dir().unwrap(), 1, "{file}");
+        let ruleset = store.get("refund-routing").expect("loaded");
+        assert_eq!(ruleset.config.entry_step, "escalation");
+    }
 }

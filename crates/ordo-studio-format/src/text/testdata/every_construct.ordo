@@ -1,0 +1,132 @@
+# Owned by the risk team. Every construct of the language once.
+ruleset "loan-check" {
+  description     = "Checks a loan"
+  version         = "2.1.0"
+  tags            = ["loan", "风控"]
+  timeout_ms      = 250
+  trace           = true
+  require_default = true
+  start           = hard_rules
+
+  metadata {
+    owner       = "risk team"
+    "cost code" = "A-17"
+  }
+
+  input {
+    applicant "Who applies" {
+      age          : number
+      income       : decimal            "Per month, before tax"
+      tier         : string  = "none"   "none, silver or gold"
+      region       : string required = "KL"
+      nickname     : string?
+      tags         : array of string
+      old_limits   : array? of number?
+    }
+    address : object?
+    extra   : object = {"source": "web", "score": -1.5} {
+      source : string
+      score  : number?
+    }
+    lines : array of object {
+      sku : string
+      qty : number = 1
+    }
+    anything : any
+    vip      : boolean = false
+  }
+
+  output {
+    limit : number
+  }
+}
+
+decision hard_rules "Hard rules" {
+  description = "Stops what we never accept"
+  when applicant.age < 18 -> reject "Under 18"
+  when applicant.income <= 0 || (applicant.tier == "none" && !vip)
+    && applicant.age > 99 -> reject  # rare
+  else -> grade
+}
+
+table grade "Grade" {
+  hit = first
+
+  | applicant.tier | applicant.age | applicant.income * 12 => grade | reason |
+  | "gold" | 18..65 | >= 50000 => "A" | "" |
+  | ["silver", "bronze"] | - | != 0 => "B" | concat("tier ", applicant.tier) |
+  | in $tiers | 66 | == $limit => "B" | null |
+  | not in ["none"] | -5..5 | < 1.50 => -1 | ["a", {"k": true}] |
+  | "in stock" | when vip && applicant.age > 20 | > 0 => "=C" | 0.25 |
+  | else => "D" | "no row" |
+
+  -> points
+}
+
+table points {
+  hit       = collect
+  aggregate = sum
+  | applicant.age => points |
+  | > 30 => 10 |
+  | > 50 => 20 |
+  -> score
+}
+
+action score "Score" {
+  base    = round(applicant.income / 100, 2)
+  factor  = if vip then 1.2 else 1
+  "odd name" = $base
+  rates = call "network.http" "GET" {
+    timeout_ms = 1000
+    params {
+      url     = "https://example.com/rates?r=" + applicant.region
+      headers = {"x-team": "risk"}
+    }
+  }
+  call "audit.logger" "rule_executed"
+  log warn "score done"
+  -> risk
+}
+
+run risk "Risk" {
+  sub_rule      = risk_score
+  return_policy = continue
+  input {
+    age  = applicant.age
+    base = $base + 1
+  }
+  output { risk = $score }
+  -> accept
+}
+
+run final_check {
+  sub_rule      = risk_score
+  return_policy = propagate_terminal
+}
+
+result accept "Accept" {
+  code    = "ACCEPTED"
+  message = "Welcome"
+  output {
+    grade = $grade
+    risk  = $risk
+  }
+}
+
+result reject {
+  code = "REJECTED"
+}
+
+sub_rule risk_score {
+  start = score
+  input { age : number }
+  output { score : number }
+
+  action score {
+    score = if age < 25 then 80 else 20
+    log "scored"
+    -> done
+  }
+
+  result done { code = "DONE" }
+}

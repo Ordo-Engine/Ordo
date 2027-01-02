@@ -7,11 +7,12 @@
 use anyhow::Result;
 use clap::Args;
 use ordo_core::prelude::RuleSet;
-use ordo_studio_format::{materialize_concepts, ConvertError};
+use ordo_studio_format::{materialize_concepts, ConvertError, StudioRuleSet};
 use serde::Serialize;
 use std::path::Path;
 
-use crate::project::Project;
+use crate::project::{Project, RulesetSource};
+use crate::rule_text::TextErrors;
 
 #[derive(Args)]
 pub struct ValidateArgs {
@@ -28,11 +29,57 @@ pub(crate) struct RulesetReport {
     pub warnings: Vec<ValidationError>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 pub(crate) struct ValidationError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step_id: Option<String>,
     pub message: String,
+    /// Place in a `.ordo` file: of the problem, or else of its step
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
+    /// The message with the line of the file it is about
+    #[serde(skip)]
+    pub excerpt: Option<String>,
+}
+
+impl std::fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(excerpt) = &self.excerpt {
+            return f.write_str(excerpt);
+        }
+        match (&self.step_id, self.line) {
+            (Some(step), Some(line)) => write!(f, "[{step}] {} (line {line})", self.message),
+            (Some(step), None) => write!(f, "[{step}] {}", self.message),
+            (None, _) => f.write_str(&self.message),
+        }
+    }
+}
+
+impl ValidationError {
+    /// An error that stopped a file from loading; one for each place in a
+    /// `.ordo` file that is wrong.
+    fn from_load(error: &anyhow::Error) -> Vec<Self> {
+        let Some(errors) = error.downcast_ref::<TextErrors>() else {
+            return vec![Self {
+                // `{:#}` includes the cause chain (e.g. the serde detail of
+                // *why* the file is malformed), not just the outer context.
+                message: format!("{error:#}"),
+                ..Self::default()
+            }];
+        };
+        let diagnostics = errors.diagnostics.iter();
+        diagnostics
+            .map(|d| Self {
+                message: d.message.clone(),
+                line: Some(d.line),
+                column: Some(d.column),
+                excerpt: Some(d.render(&errors.file, &errors.source)),
+                ..Self::default()
+            })
+            .collect()
+    }
 }
 
 pub fn run(args: ValidateArgs, json: bool) -> Result<()> {
@@ -79,16 +126,13 @@ pub fn run(args: ValidateArgs, json: bool) -> Result<()> {
             } else {
                 println!("✗ {}", r.ruleset);
                 for e in &r.errors {
-                    match &e.step_id {
-                        Some(s) => println!("    [{}] {}", s, e.message),
-                        None => println!("    {}", e.message),
-                    }
+                    println!("    {}", e.to_string().replace('\n', "\n    "));
                 }
             }
             for w in &r.warnings {
                 match &w.step_id {
-                    Some(s) => println!("    warning [{}] {}", s, w.message),
-                    None => println!("    warning: {}", w.message),
+                    Some(_) => println!("    warning {w}"),
+                    None => println!("    warning: {w}"),
                 }
             }
         }
@@ -108,25 +152,40 @@ pub(crate) fn validate_one(
     name: &str,
     concepts: &[ordo_studio_format::ConceptDefinition],
 ) -> RulesetReport {
+    let loaded = project.read_ruleset(name).and_then(|source| {
+        let studio = match &source {
+            RulesetSource::Json(_) => source.to_studio(name)?,
+            RulesetSource::Text(text) => text.to_runnable()?,
+        };
+        Ok((source, studio))
+    });
+    match loaded {
+        Ok((source, studio)) => {
+            let mut report = validate_studio(name, studio, concepts);
+            if let RulesetSource::Text(text) = source {
+                for error in report.errors.iter_mut().chain(&mut report.warnings) {
+                    let step = error.step_id.as_deref();
+                    error.line = step.and_then(|step| text.document.step_line(step));
+                }
+            }
+            report
+        }
+        Err(e) => RulesetReport {
+            ruleset: name.to_string(),
+            warnings: Vec::new(),
+            ok: false,
+            errors: ValidationError::from_load(&e),
+        },
+    }
+}
+
+fn validate_studio(
+    name: &str,
+    studio: StudioRuleSet,
+    concepts: &[ordo_studio_format::ConceptDefinition],
+) -> RulesetReport {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
-
-    let studio = match project.load_studio(name) {
-        Ok(s) => s,
-        Err(e) => {
-            return RulesetReport {
-                ruleset: name.to_string(),
-                warnings: Vec::new(),
-                ok: false,
-                errors: vec![ValidationError {
-                    step_id: None,
-                    // `{:#}` includes the cause chain (e.g. the serde detail of
-                    // *why* the file is malformed), not just the outer context.
-                    message: format!("{e:#}"),
-                }],
-            };
-        }
-    };
 
     // studio → engine (per-step attribution on failure)
     let mut engine: RuleSet = match RuleSet::try_from(studio) {
@@ -135,6 +194,7 @@ pub(crate) fn validate_one(
             errors.push(ValidationError {
                 step_id: Some(step_id),
                 message: msg,
+                ..Default::default()
             });
             return RulesetReport {
                 ruleset: name.to_string(),
@@ -147,6 +207,7 @@ pub(crate) fn validate_one(
             errors.push(ValidationError {
                 step_id: None,
                 message: e.to_string(),
+                ..Default::default()
             });
             return RulesetReport {
                 ruleset: name.to_string(),
@@ -162,6 +223,7 @@ pub(crate) fn validate_one(
         errors.push(ValidationError {
             step_id: None,
             message: e.to_string(),
+            ..Default::default()
         });
         return RulesetReport {
             ruleset: name.to_string(),
@@ -177,6 +239,7 @@ pub(crate) fn validate_one(
         errors.push(ValidationError {
             step_id: Some(step_id),
             message,
+            ..Default::default()
         });
     }
 
@@ -187,6 +250,7 @@ pub(crate) fn validate_one(
         errors.push(ValidationError {
             step_id: Some(step_id),
             message: format!("`{path}` is not in the input schema"),
+            ..Default::default()
         });
     }
 
@@ -202,6 +266,7 @@ pub(crate) fn validate_one(
         errors.push(ValidationError {
             step_id: Some(step_id),
             message: format!("`{var}` is not defined by {scope}"),
+            ..Default::default()
         });
     }
 
@@ -211,6 +276,7 @@ pub(crate) fn validate_one(
             errors.push(ValidationError {
                 step_id: None,
                 message: msg,
+                ..Default::default()
             });
         }
     }
@@ -221,6 +287,7 @@ pub(crate) fn validate_one(
         let item = ValidationError {
             step_id: Some(step_id),
             message: "decision table has no `default` row: an input that matches no row fails at run time".to_string(),
+            ..Default::default()
         };
         if engine.config.require_default {
             errors.push(item);
@@ -261,6 +328,7 @@ fn validate_catalog_file(
                 errors: vec![ValidationError {
                     step_id: None,
                     message: format!("{e:#}"),
+                    ..Default::default()
                 }],
             }))
         }
@@ -270,6 +338,7 @@ fn validate_catalog_file(
         .map(|message| ValidationError {
             step_id: None,
             message,
+            ..Default::default()
         })
         .collect::<Vec<_>>();
     Ok(Some(RulesetReport {

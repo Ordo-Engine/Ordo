@@ -163,7 +163,20 @@ let result = executor.execute(&ruleset, input)?;
 - `Strict`: Error on missing field
 - `Default`: Use default value
 
-## Compiled Rules (.ordo format)
+## Ordo Rule Language (.ordo text)
+
+Rules written by hand in a project folder can use the Ordo rule language instead of JSON:
+
+```
+decision check_vip "Check VIP Status" {
+  when user.vip == true -> vip_discount
+  else                  -> normal_discount
+}
+```
+
+Reference: `ordo-editor/apps/docs/en/guide/ordo-language.md`. Code: `crates/ordo-studio-format/src/text/`. `ordo convert` goes between JSON and text, `ordo fmt` formats both.
+
+## Compiled Rules (.ordo, binary)
 
 ```rust
 // Compile to binary format
